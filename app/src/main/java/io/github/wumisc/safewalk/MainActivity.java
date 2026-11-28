@@ -478,6 +478,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             // 引导弹窗放到权限都拿到之后，避免和系统权限框叠在一起
             if (hasAllPermissions()) checkFirstLaunch();
             refreshStatusOverview();
+            refreshPeaceTile();
         }
         // 【首次安装也提示】重启系统界面这条必须每次进首页都判一次：
         // 首次装完 SystemUI 里没有本模块代码，不重启等于所有开关都点不动；
@@ -547,6 +548,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         // 【5.7.18 更新提示】一行「检查更新」+ 右侧结果；点一下强制查（忽略 24 小时冷却）。
         // 自动查在进桌面时静默跑（setupUpdateCheck 末尾），只在真有新版时弹提示。
         setupUpdateCheck();
+
+        // 【5.7.19 报平安】功能页第四行：点进去是确认页（发给谁、发什么、再点发送）。
+        android.view.View tilePeace = findViewById(R.id.tile_peace);
+        if (tilePeace != null) {
+            tilePeace.setOnClickListener(v ->
+                    startActivity(new android.content.Intent(this, PeaceReportActivity.class)));
+        }
+        refreshPeaceTile();
 
         // GitHub 项目地址
         findViewById(R.id.btn_github).setOnClickListener(v -> {
@@ -628,7 +637,23 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
     }
 
-    /** 检查结果落 UI：新版弹提示，旧版只写一句话；手动检查失败才明说「检查失败」 */
+    /**
+     * 报平安那一行的副标题：写清楚「发给谁」，没设联系人就直接说要先去填。
+     * 每次进页面都刷一遍 —— 用户可能刚在急救卡里改了联系人。
+     */
+    private void refreshPeaceTile() {
+        android.widget.TextView tv = findViewById(R.id.tile_peace_status);
+        if (tv == null) return;
+        try {
+            EmergencyVault.init(this);
+            PeaceReport.Target t = PeaceReport.pickTarget(EmergencyVault.readCard());
+            tv.setText(t == null ? "还没设紧急联系人，点进去先填一位" : "发给 " + t.getName());
+        } catch (Throwable th) {
+            tv.setText("把「我到了」和位置发给紧急联系人");
+        }
+    }
+
+    /** 检查结果落 UI：新版弹提示，旧版只写一句话；手动检查才明说「检查失败」 */
     private void onUpdateResult(TextView state, int local, UpdateChecker.Release rel, boolean manual) {
         if (rel == null) {
             if (manual) state.setText("检查失败");

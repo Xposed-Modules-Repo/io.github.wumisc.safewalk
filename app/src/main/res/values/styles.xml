@@ -111,6 +111,15 @@
     </style>
 
     <!-- 行间分隔线：左起 16dp 缩进 -->
+    <!-- 行内副标题：一行说明，12sp 灰字，紧贴标题下方（行程/报平安这类入口用） -->
+    <style name="RowSub">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">2dp</item>
+        <item name="android:textColor">@color/text_hint</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+
     <style name="RowDivider">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">1px</item>

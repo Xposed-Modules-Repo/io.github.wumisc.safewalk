@@ -331,6 +331,14 @@
             android:label="小窗自定义" />
 
         <!-- 功能建议：从关于页进入 -->
+        <!-- 【5.7.19 报平安】确认页：功能页入口与控制中心磁贴都落到这里 -->
+        <activity
+            android:name=".PeaceReportActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Safewalk"
+            android:label="报平安"
+            android:excludeFromRecents="true" />
+
         <activity
             android:name=".FeedbackActivity"
             android:exported="false"
@@ -448,6 +456,22 @@
             <meta-data
                 android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES"
                 android:value="io.github.wumisc.safewalk.WalkModeActivity" />
+        </service>
+
+        <!--
+            控制中心磁贴：一键「报平安」。它不是开关，是入口 ——
+            点开只拉起确认页（收信人 / 位置 / 内容都摆在上面），用户点「发送」才真的发。
+            容易误触的位置不该直接发对外消息。
+        -->
+        <service
+            android:name=".PeaceTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_peace"
+            android:label="@string/tile_peace_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
         </service>
 
         <!--

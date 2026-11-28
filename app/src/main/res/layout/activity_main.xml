@@ -342,6 +342,44 @@
                             android:textSize="20sp" />
                     </LinearLayout>
 
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginStart="16dp"
+                        android:layout_marginEnd="16dp"
+                        android:background="@color/divider" />
+
+                    <!-- 【5.7.19 报平安】对外发消息，所以做成一行入口而不是开关：
+                         点进去先看到「发给谁、发什么」，再手动点发送。 -->
+                    <LinearLayout
+                        android:id="@+id/tile_peace"
+                        style="@style/RowStyle">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                style="@style/RowTitle"
+                                android:text="报平安" />
+
+                            <TextView
+                                android:id="@+id/tile_peace_status"
+                                style="@style/RowSub"
+                                android:text="把「我到了」和位置发给紧急联系人" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:importantForAccessibility="no"
+                            android:text="›"
+                            android:textColor="@color/chevron"
+                            android:textSize="20sp" />
+                    </LinearLayout>
+
                 </LinearLayout>
 
             </LinearLayout>
