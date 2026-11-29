@@ -2356,6 +2356,15 @@ public final class WalkPreviewService extends Service {
         boolean showing = overlay != null && overlay.getShowing();
         if (showing == lastReportedShowing) return;
         lastReportedShowing = showing;
+        if (!showing) {
+            // 小窗收起 = 夜间照明联动的前提没了：强制位复位，常显照明通知撤掉。
+            // 统一挂在这里，屏幕熄灭 / 被相机抢占 / 无障碍让路 / 停服务几条收窗路径都能覆盖。
+            torchForceOn = false;
+            try {
+                notifier().cancelTorchNotice();
+            } catch (Throwable ignored) {
+            }
+        }
         notifyPreviewState(showing);
         // 【5.6.8】小窗显示/收起时同步刷新常驻通知副标题：
         // 旧实现通知文案在服务启动时写死，收起后仍宣称「持续显示中」。
