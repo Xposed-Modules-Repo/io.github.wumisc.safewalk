@@ -521,6 +521,16 @@ public final class WalkPreviewService extends Service {
      * 否则第二天白天开小窗会莫名其妙亮着灯。
      */
     private boolean torchForceOn = false;
+
+    /**
+     * 夜间照明常显通知的续期节流（uptimeMillis）。
+     *
+     * 通知本身有 60 分钟兜底超时（防止进程异常后岛上挂一条死通知），而一次夜走
+     * 可能超过一小时。doShow 在走路时每步都会跑，这里按 10 分钟续期一次，
+     * 既能「常显」又不至于每秒 notify 一次。
+     */
+    private long torchNoticeRefreshMs = 0L;
+    private static final long TORCH_NOTICE_REFRESH_MS = 10L * 60_000L;
     /** 要发哪一条：battery / sit / torch */
     public static final String EXTRA_NOTIFY_KIND = "notify_kind";
     /** 待机提醒类型：电量预警 */
@@ -1364,6 +1374,18 @@ public final class WalkPreviewService extends Service {
                 hudText, hudSize, smallWidth, smallMargin, framing, border, lowLight,
                 screenEnhance, screenContrast, screenShadow, screenSat, rotationMode,
                 landscapeWindowShape, portraitWindowShape, rearCameraFacing, rearCameraLens);
+        // 【5.7.20】夜间照明通知「常显」：小窗在、夜间联动在，就按 10 分钟续期一次，
+        // 撑过通知自带的 60 分钟兜底，用户一整天夜里都能在通知/岛上开关灯。
+        long upNow = SystemClock.elapsedRealtime();
+        if (overlay.getShowing() && (linkEnabled || torchForceOn)
+                && (night || torchForceOn)
+                && upNow - torchNoticeRefreshMs >= TORCH_NOTICE_REFRESH_MS) {
+            torchNoticeRefreshMs = upNow;
+            try {
+                notifier().nightTorchNotice(torchWithPreview);
+            } catch (Throwable ignored) {
+            }
+        }
         DiagLog.log("[torch:manual] 手动否决="
                 + (manualOffTs > 0 ? "是（本次行走不自动点灯）" : "否"));
         DiagLog.log("[torch:overlay] 小窗联动闪光灯 | 开关=" + linkEnabled
