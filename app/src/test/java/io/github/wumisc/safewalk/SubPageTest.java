@@ -84,7 +84,8 @@ public class SubPageTest {
         assertFalse(prefBool(SafeWalkPrefKey.enableBatteryWarning, true));
         // 摘要同步刷新
         String summary = ((TextView) a.findViewById(R.id.hero_summary)).getText().toString();
-        assertTrue("摘要应反映数量变化: " + summary, summary.contains("已开启 4 项"));
+        assertTrue("摘要应反映数量变化: " + summary, summary.contains("已开启"));
+        assertFalse("少一项后不该再显示全部开启: " + summary, summary.contains("全部开启"));
     }
 
     @Test

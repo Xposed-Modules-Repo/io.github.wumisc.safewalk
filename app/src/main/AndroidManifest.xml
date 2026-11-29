@@ -475,6 +475,30 @@
         </service>
 
         <!--
+            行程结束报平安（App 进程）：系统绑定的通知使用权服务。
+            它只听「到达类」通知（高德已到达、12306 到站、航旅落地），并顺带跑
+            速度状态机做兜底。由系统绑定，无需前台服务，也不常驻一条通知。
+        -->
+        <service
+            android:name=".ArrivalSignalService"
+            android:exported="true"
+            android:label="行程结束报平安"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- 微信报平安：透明页，只为把「我到了 + 位置」通过系统分享送进微信。 -->
+        <activity
+            android:name=".PeaceShareActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!--
             撞击广播接收器（App 进程）：车祸检测在 SystemUI 进程，检测到撞击后
             发广播过来，这里收到后拉起全屏急救卡。必须 exported 才能跨进程接收；
             令牌校验挡掉伪造广播。

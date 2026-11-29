@@ -44,6 +44,9 @@ public final class SmartReminderActivity extends Activity {
     private SwitchCompat swAutoMode;
     /** 【BUG 修复】夜间手电·步态联动开关：时间区间 + walking 同步点灯、停止自动灭灯 */
     private SwitchCompat swNightTorchGait;
+    /** 【5.7.21】行程结束报平安开关与通知使用权状态 */
+    private SwitchCompat swJourneyEnd;
+    private TextView tvJourneyPerm;
     /**
      * 全部提醒开关，顺序即页面顺序。
      *
@@ -87,6 +90,7 @@ public final class SmartReminderActivity extends Activity {
 
         updateSummary();
         refreshModeChips();
+        updateJourneyPermUi();
 
         DiagLog.init(getApplicationContext());
         DiagLog.log("[smart] 打开智能提醒页 battery=" + swBattery.isChecked()
@@ -111,6 +115,8 @@ public final class SmartReminderActivity extends Activity {
         swWalkVoice = findViewById(R.id.sw_walk_voice);
         swNightTorch = findViewById(R.id.sw_night_torch);
         swNightTorchGait = findViewById(R.id.sw_night_torch_gait);
+        swJourneyEnd = findViewById(R.id.sw_journey_end);
+        tvJourneyPerm = findViewById(R.id.tv_journey_perm);
         swSocial = findViewById(R.id.sw_social);
         tvNightTime = findViewById(R.id.tv_night_time);
         swAutoMode = findViewById(R.id.sw_auto_mode);
@@ -146,6 +152,15 @@ public final class SmartReminderActivity extends Activity {
         findViewById(R.id.card_walk_voice).setOnClickListener(v -> swWalkVoice.toggle());
         findViewById(R.id.card_night_torch).setOnClickListener(v -> swNightTorch.toggle());
         findViewById(R.id.card_night_torch_gait).setOnClickListener(v -> swNightTorchGait.toggle());
+        findViewById(R.id.card_journey_end).setOnClickListener(v -> swJourneyEnd.toggle());
+        findViewById(R.id.row_journey_perm).setOnClickListener(v -> {
+            if (ArrivalSignalService.isGranted(this)) {
+                Toast.makeText(this, "已授予：能读到高德/12306/航旅的到达提示",
+                        Toast.LENGTH_SHORT).show();
+            } else {
+                ArrivalSignalService.openGrantSettings(this);
+            }
+        });
         findViewById(R.id.card_social).setOnClickListener(v -> swSocial.toggle());
         findViewById(R.id.row_night_time).setOnClickListener(v -> pickNightTime());
         findViewById(R.id.btn_all_on).setOnClickListener(v -> setAll(true));
@@ -153,7 +168,7 @@ public final class SmartReminderActivity extends Activity {
 
         reminderSwitches = new SwitchCompat[]{
                 swBattery, swIdcard, swSit, swHeadDown, swLongWalk,
-                swNightSolo, swWalkVoice, swNightTorch, swSocial
+                swNightSolo, swWalkVoice, swNightTorch, swJourneyEnd, swSocial
         };
 
         for (int i = 0; i < MODES.length; i++) {
@@ -174,6 +189,7 @@ public final class SmartReminderActivity extends Activity {
         swNightTorch.setChecked(SafePrefs.getBool(sp, SafeWalkPrefKey.enableNightTorch, true));
         // 小窗联动（单夜间手电开关）默认关：用户主动打开才接管
         swNightTorchGait.setChecked(SafePrefs.getBool(sp, SafeWalkPrefKey.enableNightTorchGait, false));
+        swJourneyEnd.setChecked(SafePrefs.getBool(sp, SafeWalkPrefKey.journeyEndReport, true));
         swSocial.setChecked(SafePrefs.getBool(sp, SafeWalkPrefKey.enableSocialTipCard, true));
         swAutoMode.setChecked(SafePrefs.getBool(sp, SafeWalkPrefKey.enableAutoTravelMode, false));
         updateNightTimeLabel();
@@ -210,6 +226,18 @@ public final class SmartReminderActivity extends Activity {
                     + "小窗联动闪光灯：夜间时段角落小窗显示时一起点亮、收起熄灭");
         });
         swSocial.setOnCheckedChangeListener((v, c) -> saveSwitch(SafeWalkPrefKey.enableSocialTipCard, c));
+
+        // 【5.7.21】行程结束报平安：只提醒、不代发；开着但没给通知使用权时，顺手提示去授
+        swJourneyEnd.setOnCheckedChangeListener((v, c) -> {
+            saveSwitch(SafeWalkPrefKey.journeyEndReport, c);
+            DiagLog.log("[journey] 行程结束报平安 → " + (c ? "开" : "关"));
+            if (c && !ArrivalSignalService.isGranted(this)) {
+                Toast.makeText(this,
+                        "想让火车到站更准？点下面「读取出行应用的通知」授予权限",
+                        Toast.LENGTH_LONG).show();
+            }
+            updateJourneyPermUi();
+        });
 
         swAutoMode.setOnCheckedChangeListener((v, c) -> {
             if (binding) return;
@@ -257,6 +285,7 @@ public final class SmartReminderActivity extends Activity {
         swWalkVoice.setChecked(on);
         swNightTorch.setChecked(on);
         swNightTorchGait.setChecked(on);
+        swJourneyEnd.setChecked(on);
         swSocial.setChecked(on);
         binding = false;
 
@@ -269,6 +298,7 @@ public final class SmartReminderActivity extends Activity {
                 .putBoolean(SafeWalkPrefKey.enableNightSoloRemind, on)
                 .putBoolean(SafeWalkPrefKey.enableNightTorch, on)
                 .putBoolean(SafeWalkPrefKey.enableNightTorchGait, on)
+                .putBoolean(SafeWalkPrefKey.journeyEndReport, on)
                 .putBoolean(SafeWalkPrefKey.enableSocialTipCard, on)
                 .commit();
         SafeWalkConfig.exportConfig(this);
@@ -288,6 +318,27 @@ public final class SmartReminderActivity extends Activity {
     }
 
     // ========== 刷新显示 ==========
+
+    /**
+     * 【5.7.21】通知使用权状态文案。
+     *
+     * 不让它变成「必须先授权」的硬门槛：不授也能用，只是火车到站要靠测速，
+     * 可能晚几分钟。文案写清楚差别，用户自己权衡。
+     */
+    private void updateJourneyPermUi() {
+        if (tvJourneyPerm == null) return;
+        boolean granted = ArrivalSignalService.isGranted(this);
+        tvJourneyPerm.setText(granted
+                ? "已授权：高德「已到达目的地」、12306 到站、航旅纵横落地都能直接认"
+                : "未授权：只靠测速判停，火车到站可能晚几分钟");
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 从系统设置页回来时，授权状态可能刚变，重算一次
+        updateJourneyPermUi();
+    }
 
     private void updateSummary() {
         int total = reminderSwitches == null ? 0 : reminderSwitches.length;

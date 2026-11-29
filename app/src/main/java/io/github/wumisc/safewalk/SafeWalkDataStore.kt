@@ -200,6 +200,22 @@ object SafeWalkPrefKey {
     /** 最近一次「确认在走路」的时刻，用来判断这趟行走是否已经结束 */
     const val torchLastWalkTs = "torchLastWalkTs"
 
+    // ---------------------------------------------------------------- 行程结束报平安（5.7.21）
+
+    /**
+     * 【5.7.21】行程结束提醒总开关，默认开。
+     *
+     * 默认开是有意的：这条功能只**提醒**、不代发，误报的代价就是多一条通知；
+     * 而漏掉一次「到站了」意味着家人多等一小时。要静音随时能在智能提醒页关掉。
+     */
+    const val journeyEndReport = "journeyEndReport"
+
+    /** 最近一次行程结束提醒的时刻（毫秒），主页置顶条读它显示「刚刚到站」 */
+    const val journeyEndLastTs = "journeyEndLastTs"
+
+    /** 最近一次提醒的场景（AIR / RAIL / CAR），决定置顶条文案 */
+    const val journeyEndLastKind = "journeyEndLastKind"
+
     /**
      * 【新增对比度 UI 模块】增强对比度独立开关，默认关。
      *

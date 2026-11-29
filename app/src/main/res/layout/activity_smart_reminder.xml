@@ -408,6 +408,64 @@
 
             <View style="@style/RowDivider" />
 
+            <!-- 【5.7.21】行程结束报平安：只提醒、不代发。
+                 开关默认开——漏掉一次「到站了」的代价远大于多一条通知。 -->
+            <LinearLayout
+                android:id="@+id/card_journey_end"
+                style="@style/RowStyle">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/RowTitle"
+                        android:text="行程结束报平安" />
+
+                    <TextView
+                        style="@style/RowHint"
+                        android:layout_marginTop="2dp"
+                        android:text="到站、落地、走完一段后提醒你发一句「我到了」；微信一键带文，也可以发短信。只提醒，不替你发送" />
+                </LinearLayout>
+
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/sw_journey_end"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <View style="@style/RowDivider" />
+
+            <!-- 通知使用权：读高德/12306/航旅的「已到达」文案。不给权限也能用，
+                 只是靠测速判停，精度低一些 —— 文案要说清楚，别让人以为是必须项。 -->
+            <LinearLayout
+                android:id="@+id/row_journey_perm"
+                style="@style/RowStyle">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/RowTitle"
+                        android:text="读取出行应用的通知" />
+
+                    <TextView
+                        android:id="@+id/tv_journey_perm"
+                        style="@style/RowHint"
+                        android:layout_marginTop="2dp"
+                        android:text="未授予：只靠测速判停，火车到站可能晚几分钟" />
+                </LinearLayout>
+
+                <TextView style="@style/RowChevron" />
+            </LinearLayout>
+
+            <View style="@style/RowDivider" />
+
             <LinearLayout
                 android:id="@+id/card_social"
                 style="@style/RowStyle">

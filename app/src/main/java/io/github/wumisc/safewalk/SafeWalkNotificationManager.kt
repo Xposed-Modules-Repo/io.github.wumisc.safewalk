@@ -30,6 +30,14 @@ class SafeWalkNotificationManager(private val ctx: Context) {
          * 要求高重要性，低重要性不会上岛），但**静音、不振动**。
          */
         const val CHANNEL_NIGHT_TORCH = "SAFEWALK_NIGHT_TORCH"
+
+        /**
+         * 【5.7.21】行程结束（到站 / 落地 / 到了）提醒渠道。
+         *
+         * 它不是状态展示而是**真正需要被看见**的一条提醒，所以保留默认铃声与振动；
+         * 但独立成渠道，用户嫌吵可以只关这一条，不会连带把急救、久坐提醒一起静音。
+         */
+        const val CHANNEL_JOURNEY_END = "SAFEWALK_JOURNEY_END"
         const val ID_BATTERY = 1001
         const val ID_IDCARD = 1002
         const val ID_SIT = 1003
@@ -45,6 +53,9 @@ class SafeWalkNotificationManager(private val ctx: Context) {
         const val ID_CHANNEL = 1009
         /** 系统回收进程后由保活机制自动恢复 */
         const val ID_REVIVED = 1010
+
+        /** 行程结束（到站 / 落地 / 到了）报平安提醒 */
+        const val ID_JOURNEY_END = 1014
 
         /** 低头提醒（行走时长时间看手机） */
         const val ID_HEAD_DOWN = 1011
@@ -89,6 +100,22 @@ class SafeWalkNotificationManager(private val ctx: Context) {
             }
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(ch)
+
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_JOURNEY_END, "行程结束提醒", NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "到站 / 落地 / 到达后提示报平安，可一键分享到微信或发短信"
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 150, 120, 150)
+                    setSound(
+                        android.media.RingtoneManager.getDefaultUri(
+                            android.media.RingtoneManager.TYPE_NOTIFICATION
+                        ), null
+                    )
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                }
+            )
 
             // 【5.6.17】状态类渠道：同为 HIGH（保住超级岛资格），但静音不震动
             nm.createNotificationChannel(
@@ -519,6 +546,55 @@ class SafeWalkNotificationManager(private val ctx: Context) {
         val focusJson = FocusNotifyParam.json(title, body, "照明",
             actions = listOf(focusKey), hintAction = focusKey)
         notifyWithActions(ID_TORCH, b, focusJson, focusActions)
+    }
+
+    /**
+     * 【5.7.21】行程结束提醒：到站/落地/到了，提示一键报平安。
+     *
+     * 文案按场景换，但内容只做一件事：把人引到「发一条『我到了』」。
+     * 微信按钮走 [PeaceShareActivity]（分享进微信选人），短信按钮走
+     * [PeaceReportActivity]（预览后发送），都不代发。
+     */
+    fun journeyEndNotice(kind: JourneyEndPolicy.Kind) {
+        val (title, body) = when (kind) {
+            JourneyEndPolicy.Kind.AIR ->
+                "落地了？报个平安" to "已到机场。给家里发一句「我到了」，正文和位置都替你填好了。"
+            JourneyEndPolicy.Kind.RAIL ->
+                "到站了？报个平安" to "已到站。给家里发一句「我到了」，正文和位置都替你填好了。"
+            JourneyEndPolicy.Kind.CAR ->
+                "到了？报个平安" to "这趟走完了。给家里发一句「我到了」，正文和位置都替你填好了。"
+        }
+
+        val wxIntent = Intent().apply {
+            setClassName(APP_PKG, "$APP_PKG.PeaceShareActivity")
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val smsIntent = Intent().apply {
+            setClassName(APP_PKG, "$APP_PKG.PeaceReportActivity")
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val wxPi = PendingIntent.getActivity(ctx, 11, wxIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val smsPi = PendingIntent.getActivity(ctx, 12, smsIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+        val b = baseBuilder(title, body, CHANNEL_JOURNEY_END)
+            .setSmallIcon(android.R.drawable.ic_menu_send)
+            .setContentIntent(smsPi)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .addAction(android.R.drawable.ic_menu_share, "微信报平安", wxPi)
+            .addAction(android.R.drawable.ic_menu_send, "短信报平安", smsPi)
+
+        // 超级岛：只给一个主操作（微信），入口越少越不容易误点
+        val focusKey = "miui.focus.action_peace_wechat"
+        val focusAction = Notification.Action.Builder(
+            Icon.createWithResource(ctx, android.R.drawable.ic_menu_share), "微信报平安", wxPi
+        ).build()
+        val focusActions = Bundle().apply { putParcelable(focusKey, focusAction) }
+        val focusJson = FocusNotifyParam.json(title, body, "报平安",
+            actions = listOf(focusKey), hintAction = focusKey)
+        notifyWithActions(ID_JOURNEY_END, b, focusJson, focusActions)
     }
 
     /** 灯灭/小窗收起：撤掉「已点亮」通知，避免岛上挂着一条过时状态 */
