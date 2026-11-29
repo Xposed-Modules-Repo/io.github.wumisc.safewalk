@@ -23,8 +23,8 @@ android {
         // miuix-blur 的 AGSL RuntimeShader 要 Android 13+，minSdk 提到 33
         minSdk 33
         targetSdk 35
-        versionCode 143
-        versionName "5.7.21-lx102"
+        versionCode 144
+        versionName "5.7.22-lx102"
     }
 
     compileOptions {
