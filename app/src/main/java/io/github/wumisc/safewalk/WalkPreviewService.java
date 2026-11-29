@@ -501,6 +501,26 @@ public final class WalkPreviewService extends Service {
      * 现在 Hook 只发这条委托广播，真正 notify 由本应用进程执行，包名回到自己。
      */
     public static final String ACTION_HOOK_NOTIFY = "io.github.wumisc.safewalk.REAR_CAM_HOOK_NOTIFY";
+
+    /**
+     * 【5.7.20】夜间照明手动开关（**只动灯，不动小窗**）。
+     *
+     * 通知 / 超级岛上的「关灯」「开灯」都发这条：服务记下「本次行走用户已否决自动点灯」，
+     * 再按新状态重刷一次预览参数 —— 灯在预览会话里熄灭，路况小窗继续显示。
+     * 旧实现是「关灯 = 收起小窗」，等于为了关灯把用户要看的路况也一起关掉。
+     */
+    public static final String ACTION_TORCH_MANUAL = "io.github.wumisc.safewalk.REAR_CAM_TORCH_MANUAL";
+
+    /** [ACTION_TORCH_MANUAL] 的载荷：true = 开灯并恢复自动联动；false = 关灯并否决本趟自动 */
+    public static final String EXTRA_TORCH_ON = "torchOn";
+
+    /**
+     * 用户手动按了「开灯」：本会话内即使还没到夜间时段 / 开关刚关，也照办。
+     *
+     * 只影响灯，不影响小窗判定。关灯、收窗、停服务时一律复位 ——
+     * 否则第二天白天开小窗会莫名其妙亮着灯。
+     */
+    private boolean torchForceOn = false;
     /** 要发哪一条：battery / sit / torch */
     public static final String EXTRA_NOTIFY_KIND = "notify_kind";
     /** 待机提醒类型：电量预警 */
@@ -622,13 +642,54 @@ public final class WalkPreviewService extends Service {
      */
     void onTorchLitChanged(boolean lit) {
         try {
+            // 【5.7.20】常显双态：
+            //  · 灯亮     → 「已点亮 · 关灯」
+            //  · 灯灭但夜间联动仍在、小窗还开着 → 「本次行走已关闭 · 开灯」
+            // 只有「联动本身不成立」（非夜间 / 开关关 / 小窗收起）才撤通知，
+            // 否则用户关完灯立刻失去再点开的入口 —— 那正是旧版本逼人回设置页的原因。
             if (lit) {
-                notifier().torchLitNotice();
+                notifier().nightTorchNotice(true);
+            } else if (overlay != null && overlay.getShowing()
+                    && SafePrefs.getBool(sp, SafeWalkPrefKey.enableNightTorchGait, false)
+                    && isNightTime()) {
+                notifier().nightTorchNotice(false);
             } else {
                 notifier().cancelTorchNotice();
             }
         } catch (Throwable t) {
             DiagLog.log("[notif] 夜间照明岛通知切换失败: " + t.getMessage());
+        }
+    }
+
+    /**
+     * 【5.7.20】通知 / 超级岛上的「开灯 / 关灯」落到服务。
+     *
+     * 只改手电参数并原地重刷预览（`overlay.show` 会比对 torch 参数走
+     * refreshRequestInSession 翻灯），**绝不收起小窗** —— 用户要的正是
+     * 「关掉刺眼的灯，但路况还看得见」。
+     */
+    private void handleTorchManual(Intent intent) {
+        boolean on = intent != null && intent.getBooleanExtra(EXTRA_TORCH_ON, false);
+        torchForceOn = on;
+        long now = System.currentTimeMillis();
+        try {
+            sp.edit().putLong(SafeWalkPrefKey.torchManualOffTs, on ? 0L : now).apply();
+        } catch (Throwable ignored) {
+        }
+        DiagLog.log("[torch:manual] 用户手动" + (on ? "开灯（恢复自动联动）" : "关灯（本次行走不再自动点亮）"));
+        if (overlay != null && overlay.getShowing()) {
+            doShow();
+        } else if (on) {
+            // 小窗没开时手动开灯：直接点灯，下次预览会话再并入联动
+            TorchController.set(this, true);
+            return;
+        }
+        // 已显示但参数恰好没变（如本来就灭着再按关灯）：通知文案仍要对齐真实状态
+        try {
+            if (overlay != null && overlay.getShowing()) {
+                notifier().nightTorchNotice(on);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -894,6 +955,7 @@ public final class WalkPreviewService extends Service {
             DiagLog.resetThrottle("gait.accel");
         }
         if (ACTION_STOP.equals(action)) {
+            torchForceOn = false;
             // 用户主动关闭：停心跳、撤掉待执行的自检。否则看门狗会看到
             // 「配置没变但心跳停了」把服务又拉回来 —— 变成关不掉的功能。
             stopHeartbeat();
@@ -908,9 +970,22 @@ public final class WalkPreviewService extends Service {
             WalkTileService.refresh(this);
             return START_NOT_STICKY;
         }
+        if (ACTION_HIDE.equals(action) || ACTION_STOP.equals(action)) {
+            torchForceOn = false;
+        }
+        if (ACTION_TORCH_MANUAL.equals(action)) {
+            // 通知/岛上的开灯·关灯：只翻手电，不碰小窗会话
+            handleTorchManual(intent);
+            return START_STICKY;
+        }
         if (ACTION_HIDE.equals(action)) {
             overlay.hide();
             reportPreviewState();
+            // 小窗收起 = 联动前提消失，常显的照明通知也要一起撤
+            try {
+                notifier().cancelTorchNotice();
+            } catch (Throwable ignored) {
+            }
             return START_STICKY;
         }
         if (ACTION_SHOW.equals(action)) {
@@ -1036,6 +1111,8 @@ public final class WalkPreviewService extends Service {
      * 因为后者已改成按 walking 只显示、不收起（见那里的注释）。
      */
     private void hideAfterStopConfirmed() {
+        // 收窗 = 这一轮照明用完：手动开灯的强制位一并复位，免得下次小窗莫名亮灯
+        torchForceOn = false;
         if (overlay != null && overlay.getShowing()) {
             overlay.hide();
             reportPreviewState();
@@ -1169,7 +1246,29 @@ public final class WalkPreviewService extends Service {
         boolean night = isNightTime();
         // 语义：夜间时段 + 开关开 + 角落小窗正在显示 → 闪光灯随预览会话常亮；
         // 小窗收起（停下 / 让路 / 关开关）→ 预览会话关闭，闪光灯随之熄灭。
-        boolean torchWithPreview = linkEnabled && night;
+        //
+        // 【5.7.20】再叠一层「本次行走手动否决」：用户在通知里关过灯就不再自动点亮，
+        // 停走满 10 分钟后记录作废（下一趟照常自动）。否则大城市有路灯的夜里，
+        // 关灯 → 下一轮重算 → 又亮，用户只能把整个功能关掉。
+        long manualOffTs = SafePrefs.getLong(sp, SafeWalkPrefKey.torchManualOffTs, 0L);
+        long lastWalkTs = SafePrefs.getLong(sp, SafeWalkPrefKey.torchLastWalkTs, 0L);
+        long torchNow = System.currentTimeMillis();
+        if (gaitWalking) lastWalkTs = torchNow;
+        if (NightTorchManualPolicy.shouldClear(manualOffTs, gaitWalking, lastWalkTs, torchNow)) {
+            manualOffTs = 0L;
+            DiagLog.log("[torch:manual] 停走已满 "
+                    + (NightTorchManualPolicy.WALK_GAP_RESET_MS / 60_000L)
+                    + " 分钟，本次否决作废（下一趟照常自动）");
+        }
+        boolean torchWithPreview = torchForceOn || NightTorchManualPolicy.autoLit(
+                linkEnabled, night, manualOffTs, gaitWalking, lastWalkTs, torchNow);
+        try {
+            sp.edit()
+                .putLong(SafeWalkPrefKey.torchManualOffTs, manualOffTs)
+                .putLong(SafeWalkPrefKey.torchLastWalkTs, lastWalkTs)
+                .apply();
+        } catch (Throwable ignored) {
+        }
 
         // 【4.9.0 小窗自定义】HUD 文案默认关：早期那句「路况预览中 · 增强对比度」
         // 是调试遗留，用户明确反馈「没有任何价值」。这里保持空字符串 → 不显示，
@@ -1265,6 +1364,8 @@ public final class WalkPreviewService extends Service {
                 hudText, hudSize, smallWidth, smallMargin, framing, border, lowLight,
                 screenEnhance, screenContrast, screenShadow, screenSat, rotationMode,
                 landscapeWindowShape, portraitWindowShape, rearCameraFacing, rearCameraLens);
+        DiagLog.log("[torch:manual] 手动否决="
+                + (manualOffTs > 0 ? "是（本次行走不自动点灯）" : "否"));
         DiagLog.log("[torch:overlay] 小窗联动闪光灯 | 开关=" + linkEnabled
                 + " 夜间区间=" + night
                 + " → " + (torchWithPreview ? "随小窗点亮" : "不点亮")

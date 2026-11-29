@@ -473,52 +473,51 @@ class SafeWalkNotificationManager(private val ctx: Context) {
     }
 
     /**
-     * 【5.6.16】夜间照明**已点亮**的岛通知（不是「建议开灯」）。
+     * 【5.7.20】夜间照明**常显**通知：灯亮灯灭都在，按钮跟着状态走。
      *
-     * 小窗联动模式下灯是真亮着的，通知语义应该是「已开启」+ 一键关灯，
-     * 而不是再提示用户去开。与 [flashlightSuggest] 共用 [ID_TORCH]：
-     * 两者是同一个「夜间照明」条目，切换模式时互相覆盖，不会在岛上堆两条。
+     * 旧版本只在「灯真亮了」的时候挂一条「已点亮 · 关灯」，灯一灭就撤掉 ——
+     * 城市里半夜也有路灯，用户关灯后既看不到「现在是关着的」，也没法再点开，
+     * 只能回智能提醒把整个功能关掉。
      *
-     * 不走冷却：亮/灭由真实手电状态驱动，同一次会话只会切换一次；
-     * 频繁亮灭的场景（反复开关小窗）由 [cancelTorchNotice] 先撤掉再发。
+     * 现在是一条随小窗会话存活的状态条：
+     *  · 亮着 → 「已随小窗点亮」+ 按钮「关灯」（只关灯，**不动路况小窗**）；
+     *  · 灭着 → 「本次行走已关闭」+ 按钮「开灯」。
+     *
+     * 常驻（ongoing）、静音渠道、60 分钟兜底超时：与 [ID_TORCH] 同一条，不会在岛上堆两条。
      */
-    fun torchLitNotice() {
-        val offIntent = Intent(io.github.wumisc.safewalk.torch.ACTION_APP_TORCH_OFF).apply {
+    fun nightTorchNotice(lit: Boolean) {
+        val action = if (lit) io.github.wumisc.safewalk.torch.ACTION_APP_TORCH_OFF
+        else io.github.wumisc.safewalk.torch.ACTION_APP_TORCH_ON
+        val btnText = if (lit) "关灯" else "开灯"
+        val title = "SafeWalk 夜间照明"
+        val body = if (lit) "已随路况小窗点亮，点「关灯」立即熄灭，小窗继续显示"
+        else "本次行走已关闭照明 · 点「开灯」恢复（仍随小窗联动）"
+
+        val actIntent = Intent(action).apply {
             setClassName(APP_PKG, "$APP_PKG.TorchActionActivity")
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(SafeWalkPrefKey.EXTRA_BROADCAST_TOKEN, SafeWalkPrefKey.BROADCAST_TOKEN)
         }
-        val offPi = PendingIntent.getActivity(ctx, 2, offIntent,
+        val pi = PendingIntent.getActivity(ctx, 2, actIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
-        // 常驻（ongoing）：灯亮着就一直显示，避免被用户顺手划掉后再也看不到状态。
-        // 【5.6.17】改走静音渠道「夜间照明」：状态类通知不该响铃震动；
-        // 另加 60 分钟兜底超时——进程被 ROM 回收/崩溃时，通知不会变成
-        // 岛上一条永远撤不掉、点了也没人接的死条目。真实状态一变就覆盖/撤销，
-        // 正常使用中这条超时根本不会触发。
-        val b = baseBuilder(
-            "SafeWalk 夜间照明",
-            "已随路况小窗点亮，点「关灯」可立即熄灭",
-            CHANNEL_NIGHT_TORCH
-        )
+        val b = baseBuilder(title, body, CHANNEL_NIGHT_TORCH)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .addAction(android.R.drawable.ic_media_play, "关灯", offPi)
+            .addAction(android.R.drawable.ic_media_play, btnText, pi)
             .setOngoing(true)
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
             .setTimeoutAfter(NIGHT_TORCH_FAILSAFE_MS)
 
-        val offAction = Notification.Action.Builder(
-            Icon.createWithResource(ctx, android.R.drawable.ic_media_play), "关灯", offPi
+        val focusAction = Notification.Action.Builder(
+            Icon.createWithResource(ctx, android.R.drawable.ic_media_play), btnText, pi
         ).build()
-        val focusActions = Bundle().apply {
-            putParcelable("miui.focus.action_torch_off", offAction)
-        }
-        val focusJson = FocusNotifyParam.json(
-            "SafeWalk 夜间照明", "已随路况小窗点亮", "照明",
-            actions = listOf("miui.focus.action_torch_off"),
-            hintAction = "miui.focus.action_torch_off"
-        )
+        // 键名沿用旧的 torch_off 语义位：超级岛只认「有一个主操作」，
+        // 具体是开还是关由用户看文案决定，两版系统渲染都正常。
+        val focusKey = "miui.focus.action_torch_off"
+        val focusActions = Bundle().apply { putParcelable(focusKey, focusAction) }
+        val focusJson = FocusNotifyParam.json(title, body, "照明",
+            actions = listOf(focusKey), hintAction = focusKey)
         notifyWithActions(ID_TORCH, b, focusJson, focusActions)
     }
 

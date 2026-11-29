@@ -190,6 +190,17 @@ object SafeWalkPrefKey {
     const val enableNightTorchGait = "enableNightTorchGait"
 
     /**
+     * 【5.7.20 手动否决】用户在小窗通知里按下「关灯」的时刻（毫秒，0 = 没有否决）。
+     *
+     * 只属于 App 进程：Hook 不下发点灯指令，这里纯粹是服务自己的会话状态。
+     * 判定逻辑见 [NightTorchManualPolicy]，停走满 10 分钟自动清掉。
+     */
+    const val torchManualOffTs = "torchManualOffTs"
+
+    /** 最近一次「确认在走路」的时刻，用来判断这趟行走是否已经结束 */
+    const val torchLastWalkTs = "torchLastWalkTs"
+
+    /**
      * 【新增对比度 UI 模块】增强对比度独立开关，默认关。
      *
      * 开启后：悬浮窗在相机画面层之上叠加一层 HUD 文字层，文字带黑色外描边 +

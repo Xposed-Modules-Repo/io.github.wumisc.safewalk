@@ -94,9 +94,12 @@ public class NotificationAttributionContractTest {
     @Test
     public void torchLitNoticeExposed() throws IOException {
         String nm = read(NM);
-        assertTrue("必须有「已点亮」通知", nm.contains("fun torchLitNotice()"));
-        assertTrue("必须有撤销入口（灯灭/收窗）", nm.contains("fun cancelTorchNotice()"));
-        assertTrue("关灯按钮必须走 OFF 动作",
+        // 【5.7.20】从「只在灯亮时挂一条关灯」改为常显双态：灯亮给关灯、灯灭给开灯
+        assertTrue("必须有夜间照明常显通知", nm.contains("fun nightTorchNotice(lit: Boolean)"));
+        assertTrue("必须有撤销入口（联动前提消失）", nm.contains("fun cancelTorchNotice()"));
+        assertTrue("灯亮按钮必须走 OFF 动作",
                 nm.contains("io.github.wumisc.safewalk.torch.ACTION_APP_TORCH_OFF"));
+        assertTrue("灯灭按钮必须走 ON 动作",
+                nm.contains("io.github.wumisc.safewalk.torch.ACTION_APP_TORCH_ON"));
     }
 }

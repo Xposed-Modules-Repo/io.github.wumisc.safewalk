@@ -76,6 +76,34 @@ class TorchActionActivity : Activity() {
         DiagLog.init(app)
         DiagLog.log("[torch] 通知按钮(Activity): ${if (enable) "开灯" else "关灯"}")
 
+        // 【5.7.20】路况小窗正在显示时，开/关灯**不能**走 TorchController 的老路径。
+        // 那条路径为了腾出摄像头会先 ACTION_HIDE 收起小窗，而人还在走 + 夜间 →
+        // evaluateShow 立刻重新拉起 → 灯又亮，等于关不掉。改成给服务发手动指令：
+        // 服务只改 torch 参数并在会话内翻灯（refreshRequestInSession），小窗不动。
+        if (WalkPreviewService.isPreviewShowing()) {
+            val i = android.content.Intent(this, WalkPreviewService::class.java).apply {
+                setAction(WalkPreviewService.ACTION_TORCH_MANUAL)
+                putExtra(WalkPreviewService.EXTRA_TORCH_ON, enable)
+            }
+            val ok = try {
+                startService(i)
+                true
+            } catch (e: Throwable) {
+                DiagLog.log("[torch] 手动指令投递失败: ${e.message}")
+                false
+            }
+            DiagLog.log("[torch] 小窗显示中 → 手动${if (enable) "开灯" else "关灯"}（不移除预览）")
+            toast(
+                when {
+                    !ok -> "指令没送达，请回应用里设置"
+                    enable -> "路况小窗期间已开灯"
+                    else -> "已关灯，路况小窗继续显示"
+                }
+            )
+            finish()
+            return
+        }
+
         var done = false
         TorchController.set(this, enable) { r ->
             if (done) return@set
