@@ -97,4 +97,56 @@ class ArrivalSignalTest {
         assertTrue(ArrivalSignal.isTravelLabel("智行火车票"))
         assertFalse(ArrivalSignal.isTravelLabel("微信"))
     }
+
+    // ------------------------------------------------------ 5.7.23 厂商助理通道
+
+    @Test
+    fun `智能助理转发 12306 到站 → 铁路`() {
+        val k = ArrivalSignal.classifyAssistant(
+            "出行助手", "G2597次列车已到达上海虹桥站，欢迎下次乘坐"
+        )
+        assertEquals(JourneyEndPolicy.Kind.RAIL, k)
+    }
+
+    @Test
+    fun `助理推的航班到站 → 航空`() {
+        val k = ArrivalSignal.classifyAssistant(
+            "航班动态", "CZ3452 航班已到达 深圳宝安T3"
+        )
+        assertEquals(JourneyEndPolicy.Kind.AIR, k)
+    }
+
+    @Test
+    fun `卡片字段 到达时间 不算已到达`() {
+        assertNull(ArrivalSignal.classifyAssistant(
+            "出行助手", "G2597 上海虹桥 到达时间 12:30"
+        ))
+    }
+
+    @Test
+    fun `待出行与检票口变更不算到站`() {
+        assertNull(ArrivalSignal.classifyAssistant(
+            "出行助手", "G2597 待出行 08:00 开 · 检票口 B12"
+        ))
+        assertNull(ArrivalSignal.classifyAssistant(
+            "出行助手", "G2597 检票口变更为 B15，请留意"
+        ))
+    }
+
+    @Test
+    fun `助理的天气快递通知没有车次 → 一律不认`() {
+        assertNull(ArrivalSignal.classifyAssistant("天气", "沈阳 已到达 28℃ 多云"))
+        assertNull(ArrivalSignal.classifyAssistant("快递", "包裹已到达菜鸟驿站"))
+    }
+
+    @Test
+    fun `助理包名与应用名都能认`() {
+        assertTrue(ArrivalSignal.isAssistantPackage("com.miui.personalassistant"))
+        assertTrue(ArrivalSignal.isAssistantPackage("com.huawei.intelligent"))
+        assertFalse(ArrivalSignal.isAssistantPackage("com.tencent.mm"))
+        assertTrue(ArrivalSignal.isAssistantLabel("智能助理"))
+        assertTrue(ArrivalSignal.isAssistantLabel("智慧助手·今天"))
+        assertTrue(ArrivalSignal.isAssistantLabel("出行助手"))
+        assertFalse(ArrivalSignal.isAssistantLabel("微信"))
+    }
 }

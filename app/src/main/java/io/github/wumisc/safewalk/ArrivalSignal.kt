@@ -18,6 +18,11 @@ package io.github.wumisc.safewalk
  * 先查已知包名（快），查不到再按**应用名**判断（`地图 / 导航 / 铁路 / 12306 / 航旅 /
  * 飞常准 / 打车 / 出行 / 火车票 / 机票 / 航班 / 高铁 / 航空 / 智行`）。后者是刻意的：
  * 包名会改、渠道包会换，但用户在桌面上看到的名字基本不变。
+ *
+ * 【5.7.23】再加一条**系统助理**通道：12306 的行程先推给厂商助理（小米智能助理、
+ * 华为智慧助手·今天、OPPO 负一屏…），助理再上超级岛 / 负一屏。卡片本身读不到，
+ * 但助理发出来的那条通知能读到，只是必须比普通出行 App 判得更严
+ * （见 [classifyAssistant]）。
  */
 object ArrivalSignal {
 
@@ -38,6 +43,44 @@ object ArrivalSignal {
         "地图", "导航", "铁路", "12306", "航旅", "飞常准", "打车", "出行",
         "火车票", "机票", "航班", "高铁", "航空", "智行"
     )
+
+    /**
+     * 【5.7.23】厂商行程助手：12306 把行程推给系统助理，助理再上超级岛 / 负一屏。
+     *
+     * 用户原话：「它会直接到智能助理，然后超级岛展示，各大厂商皆是如此」。
+     * 卡片本身是系统应用内部控件，`NotificationListenerService` 读不到；能读到的
+     * 只有助理顺手发出来的那条通知。包名会随版本变（小米 5.21 → 25.30 换过壳），
+     * 所以这里先给已知包名做快路径，认不到再靠应用名兜底。
+     */
+    private val ASSISTANT_PACKAGES = setOf(
+        "com.miui.personalassistant",     // 小米「智能助理」/ 澎湃 OS 出行助手
+        "com.huawei.intelligent",         // 华为「智慧助手·今天」（负一屏）
+        "com.hihonor.assistant",          // 荣耀智慧助手
+        "com.coloros.assistantscreen",    // OPPO 负一屏
+        "com.vivo.assistant"              // vivo Jovi / 建议
+    )
+
+    private val ASSISTANT_LABEL_WORDS = listOf(
+        "智能助理", "智慧助手", "出行助手", "负一屏",
+        "YOYO", "小布", "Breeno", "Jovi"
+    )
+
+    /**
+     * 助理通道的到达词。只认「事已经发生」的说法，不认「到达时间」这种字段名 ——
+     * 卡片里 `到达时间 12:30` 表示还没到，按它提醒会提前一小时弹「到了」。
+     */
+    private val ASSISTANT_ARRIVE_WORDS = listOf(
+        "已到达", "已到站", "已抵达", "已落地", "已降落", "到达了", "开始下客"
+    )
+
+    /** 卡片字段/待办词：出现即说明这条是「将要出行」而不是「已经到」 */
+    private val CARD_FIELD_WORDS = listOf(
+        "到达时间", "预计到达", "待出行", "未出行", "剩余", "检票口",
+        "订票", "购票", "改签", "退票", "候补", "抢票"
+    )
+
+    private val TRAIN_NO_RE = Regex("([GDCZTKYS]\\s?\\d{1,4})\\s*次")
+    private val FLIGHT_NO_RE = Regex("\\b[A-Z]{2}\\d{3,4}\\b")
 
     /**
      * 到达文案，三个场景分开写 —— 合在一起会让「机场」这种词反过来污染火车判定。
@@ -86,6 +129,42 @@ object ArrivalSignal {
     fun isTravelLabel(label: String?): Boolean {
         val l = label ?: return false
         return TRAVEL_LABEL_WORDS.any { l.contains(it) }
+    }
+
+    fun isAssistantPackage(pkg: String?): Boolean =
+        pkg != null && ASSISTANT_PACKAGES.contains(pkg)
+
+    /** 系统助理（智能助理 / 智慧助手 / 出行助手 / 负一屏）*/
+    fun isAssistantLabel(label: String?): Boolean {
+        val l = label ?: return false
+        return ASSISTANT_LABEL_WORDS.any { l.contains(it) }
+    }
+
+    /**
+     * 【5.7.23】厂商助理通道的到站判定 —— 比普通出行类 App 严一档。
+     *
+     * 系统助理每天还会推天气、快递、日程，宽松匹配会把它们全认成「到了」。
+     * 所以这里要求：正文里必须出现**车次/航班号**，且必须有「已到达」这类
+     * 已发生说法，且不能是「到达时间 / 待出行 / 检票口」这种卡片字段。
+     *
+     * 命中后按号码类型定场景：车次 → 铁路，航班号 → 航空，其余按车程词。
+     */
+    @JvmStatic
+    fun classifyAssistant(title: String?, text: String?): JourneyEndPolicy.Kind? {
+        val body = ((title ?: "") + " " + (text ?: "")).trim()
+        if (body.isEmpty()) return null
+        val train = TRAIN_NO_RE.containsMatchIn(body)
+        val flight = FLIGHT_NO_RE.containsMatchIn(body)
+        if (!train && !flight) return null
+        if (CARD_FIELD_WORDS.any { body.contains(it) }) return null
+        if (PREVIEW_WORDS.any { body.contains(it) }) return null
+        if (NEGATIVE_WORDS.any { body.contains(it) }) return null
+        if (!ASSISTANT_ARRIVE_WORDS.any { body.contains(it) }) return null
+        return when {
+            train -> JourneyEndPolicy.Kind.RAIL
+            flight -> JourneyEndPolicy.Kind.AIR
+            else -> null
+        }
     }
 
     /**

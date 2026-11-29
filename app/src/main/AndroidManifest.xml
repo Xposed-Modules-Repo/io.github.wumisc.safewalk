@@ -90,6 +90,12 @@
     -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <!--
+        【5.7.23】收 12306 购票短信，把「某车次 19:09 开」记成一条行程提示。
+        只收 SMS_RECEIVED 广播，不读短信收件箱，因此不需要 READ_SMS；
+        用户不授也能用，只是火车那段继续靠 90 km/h 的速度门槛去猜。
+    -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!--
@@ -497,6 +503,20 @@
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!--
+            12306 购票短信（App 进程）：收到后只解析、只落库，不弹任何东西。
+            RECEIVE_SMS 是运行时权限，未授予时系统不会投递；
+            这里声明 BROADCAST_SMS 保护权限，是 API 19+ 后收短信广播的标准写法。
+        -->
+        <receiver
+            android:name=".SmsTicketReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
 
         <!--
             撞击广播接收器（App 进程）：车祸检测在 SystemUI 进程，检测到撞击后

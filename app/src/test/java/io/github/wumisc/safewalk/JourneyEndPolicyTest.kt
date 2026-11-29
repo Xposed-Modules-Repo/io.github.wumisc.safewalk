@@ -118,4 +118,33 @@ class JourneyEndPolicyTest {
         assertTrue(p.poll() != null)
         assertNull(p.poll())
     }
+
+    // ------------------------------------------------------ 5.7.23 车票提示
+
+    @Test
+    fun `有车票提示时 慢速列车停稳也判到站`() {
+        // C/K/T 字头跑 65 km/h，按速度只算车程；短信说这趟是火车 → 判到站
+        val p = JourneyEndPolicy()
+        p.setRailHint(true)
+        var ts = feed(p, 40 * 60L, 65f, 0.55)
+        ts = feed(p, 150L, 0f, 0.0, startAt = ts)
+        assertEquals(JourneyEndPolicy.Kind.RAIL, p.poll()?.kind)
+    }
+
+    @Test
+    fun `没有车票提示时 同样速度判车程`() {
+        val p = JourneyEndPolicy()
+        var ts = feed(p, 40 * 60L, 65f, 0.55)
+        ts = feed(p, 150L, 0f, 0.0, startAt = ts)
+        assertEquals(JourneyEndPolicy.Kind.CAR, p.poll()?.kind)
+    }
+
+    @Test
+    fun `车票提示不会把已判定的航空降级`() {
+        val p = JourneyEndPolicy()
+        p.setRailHint(true)
+        var ts = feed(p, 40 * 60L, 700f, 5.8)
+        ts = feed(p, 150L, 0f, 0.0, startAt = ts)
+        assertEquals(JourneyEndPolicy.Kind.AIR, p.poll()?.kind)
+    }
 }

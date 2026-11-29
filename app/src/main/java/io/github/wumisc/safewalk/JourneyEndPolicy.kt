@@ -66,6 +66,19 @@ class JourneyEndPolicy(
     private var stopSinceTs = 0L
     private var pending: Event? = null
 
+    /**
+     * 【5.7.23】外部给的「这趟在坐火车」提示（12306 购票短信识别出的行程窗口）。
+     *
+     * 有了它，场景就不必再靠 90 km/h 的高铁门槛去猜：C/K/T 字头跑 60~80 km/h，
+     * 只按速度会一律说成「到了」，而用户明明在车上。提示由调用方按时间窗喂进来，
+     * 本类自己不读时钟、不碰偏好，仍是纯状态机。
+     */
+    private var railHint = false
+
+    fun setRailHint(active: Boolean) {
+        railHint = active
+    }
+
     /** 当前是否处于「一段行程中」（供诊断/UI 显示） */
     val inJourney: Boolean get() = moving
 
@@ -124,6 +137,7 @@ class JourneyEndPolicy(
     private fun kindOf(): Kind = when {
         airMs >= cfg.airHoldMs -> Kind.AIR
         fastMs >= cfg.railHoldMs -> Kind.RAIL
+        railHint -> Kind.RAIL
         else -> Kind.CAR
     }
 

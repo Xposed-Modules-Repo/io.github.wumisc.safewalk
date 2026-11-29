@@ -216,6 +216,19 @@ object SafeWalkPrefKey {
     /** 最近一次提醒的场景（AIR / RAIL / CAR），决定置顶条文案 */
     const val journeyEndLastKind = "journeyEndLastKind"
 
+    // ---------------------------------------------------------------- 火车票行程（5.7.23）
+
+    /**
+     * 【5.7.23】12306 购票短信解析出的一趟车：车次 / 出发站 / 开车时刻 / 到达城市。
+     *
+     * 厂商的行程卡片读不到（负一屏、超级岛都在系统应用里），短信是唯一跨机型
+     * 一定能拿到的东西。只当提示用：开车后这段时间里判停就算「到站」。
+     */
+    const val railTicketTrain = "railTicketTrain"
+    const val railTicketDepStation = "railTicketDepStation"
+    const val railTicketDepTs = "railTicketDepTs"
+    const val railTicketArrCity = "railTicketArrCity"
+
     /**
      * 【新增对比度 UI 模块】增强对比度独立开关，默认关。
      *

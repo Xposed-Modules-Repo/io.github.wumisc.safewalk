@@ -466,6 +466,36 @@
 
             <View style="@style/RowDivider" />
 
+            <!-- 【5.7.23】12306 购票短信：厂商行程卡片读不到，短信是唯一跨机型保底。
+                 只收短信广播、不读收件箱；识别到车次与开车时刻后，发车 10 分钟起
+                 把这段时间标成铁路，停稳即提醒。 -->
+            <LinearLayout
+                android:id="@+id/row_sms_perm"
+                style="@style/RowStyle">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/RowTitle"
+                        android:text="识别 12306 购票短信" />
+
+                    <TextView
+                        android:id="@+id/tv_sms_perm"
+                        style="@style/RowHint"
+                        android:layout_marginTop="2dp"
+                        android:text="未授权：火车那段只能按高铁速度猜" />
+                </LinearLayout>
+
+                <TextView style="@style/RowChevron" />
+            </LinearLayout>
+
+            <View style="@style/RowDivider" />
+
+            <!-- 「到场提示」（原卡片 id 保留在 card_social，开关仍是 sw_social） -->
             <LinearLayout
                 android:id="@+id/card_social"
                 style="@style/RowStyle">

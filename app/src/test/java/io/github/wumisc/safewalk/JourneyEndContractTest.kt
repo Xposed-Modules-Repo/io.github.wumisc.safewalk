@@ -56,4 +56,40 @@ class JourneyEndContractTest {
         assertTrue("开关必须落库", act.contains("SafeWalkPrefKey.journeyEndReport"))
         assertTrue("必须能跳到系统授权页", act.contains("ArrivalSignalService.openGrantSettings"))
     }
+
+    // ---------------------------------------------------- 5.7.23 短信状态机
+
+    @Test
+    fun `短信接收器只登记行程 不申请读收件箱`() {
+        val m = read("AndroidManifest.xml")
+        assertTrue("必须声明 RECEIVE_SMS", m.contains("android.permission.RECEIVE_SMS"))
+        assertTrue("不得申请 READ_SMS（只收广播，不读收件箱）", !m.contains("android.permission.READ_SMS"))
+        assertTrue("接收器必须注册", m.contains(".SmsTicketReceiver"))
+        assertTrue("短信广播要有 BROADCAST_SMS 保护", m.contains("android.permission.BROADCAST_SMS"))
+        val r = read("java/io/github/wumisc/safewalk/SmsTicketReceiver.kt")
+        assertTrue("只用 SMS_RECEIVED", r.contains("SMS_RECEIVED_ACTION"))
+        assertTrue("解析结果落库", r.contains("RailTicketStore.save"))
+    }
+
+    @Test
+    fun `短信通道接到状态机与设置页`() {
+        val svc = read("java/io/github/wumisc/safewalk/ArrivalSignalService.kt")
+        assertTrue("采样前要读车票窗口", svc.contains("RailTicketStore.isRailWindow"))
+        assertTrue("要把车票提示喂给状态机", svc.contains("policy.setRailHint"))
+        assertTrue("铁路提醒后清掉车票", svc.contains("RailTicketStore.clear"))
+        val layout = read("res/layout/activity_smart_reminder.xml")
+        assertTrue("设置页要有短信行", layout.contains("@+id/row_sms_perm"))
+        val act = read("java/io/github/wumisc/safewalk/SmartReminderActivity.java")
+        assertTrue("要能申请短信权限", act.contains("Manifest.permission.RECEIVE_SMS"))
+    }
+
+    @Test
+    fun `厂商助理通道按车次门控`() {
+        val s = read("java/io/github/wumisc/safewalk/ArrivalSignal.kt")
+        assertTrue("要有助理包名表", s.contains("ASSISTANT_PACKAGES"))
+        assertTrue("小米智能助理必须在表里", s.contains("com.miui.personalassistant"))
+        assertTrue("要有更严的助理判定", s.contains("fun classifyAssistant"))
+        val svc = read("java/io/github/wumisc/safewalk/ArrivalSignalService.kt")
+        assertTrue("服务要接助理通道", svc.contains("isAssistantApp"))
+    }
 }

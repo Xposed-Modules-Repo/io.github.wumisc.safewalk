@@ -23,11 +23,14 @@ import androidx.core.content.ContextCompat
  * 它由系统绑定、常驻、无需前台服务通知 —— 恰好适合「用户授权后一直听着」的定位。
  * 再单开一个前台服务只为测速，会多出一条用户永远看到的常驻通知，不值当。
  *
- * ## 两条信号源，谁先到算谁
+ * ## 三条信号源，谁先到算谁
  *
  * · **App 通知**：高德「已到达目的地」、12306 到站、航旅纵横落地 —— 精确，但依赖授权与文案；
+ * · **厂商助理通知**（5.7.23）：12306 把行程推给系统助理，助理再上超级岛；卡片读不到，
+ *   助理发的那条通知能读，判定更严（必须带车次/航班号）；
  * · **速度状态机**（[JourneyEndPolicy]）：连续移动够久够远之后停稳 —— 不依赖任何 App，
- *   连「用户没装高德、只看仪表盘」也能工作。
+ *   连「用户没装高德、只看仪表盘」也能工作。5.7.23 起，12306 购票短信里有「某车次 19:09 开」
+ *   时，发车 10 分钟后把这段标成铁路，慢速列车也不必去凑 90 km/h 的高铁门槛。
  *
  * 两条都只在「提醒」层面生效：不代发任何消息，用户点通知才决定走微信还是短信。
  */
@@ -89,6 +92,7 @@ class ArrivalSignalService : NotificationListenerService() {
     private var lastNotifyTs = 0L
     private var lastSignalKey: String? = null
     private val labelCache = HashMap<String, Boolean>()
+    private val assistantCache = HashMap<String, Boolean>()
 
     override fun onCreate() {
         super.onCreate()
@@ -114,7 +118,6 @@ class ArrivalSignalService : NotificationListenerService() {
         try {
             val pkg = sbn?.packageName ?: return
             if (!isEnabled(this)) return
-            if (!isTravelApp(pkg)) return
             val n = sbn.notification ?: return
             val extras = n.extras ?: return
             val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
@@ -122,7 +125,12 @@ class ArrivalSignalService : NotificationListenerService() {
             if (text.isNullOrBlank()) {
                 text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
             }
-            val kind = ArrivalSignal.classify(true, title, text) ?: return
+            // 两条通道：出行类 App 本身，或厂商助理转发上超级岛的那条
+            val kind = when {
+                isTravelApp(pkg) -> ArrivalSignal.classify(true, title, text)
+                isAssistantApp(pkg) -> ArrivalSignal.classifyAssistant(title, text)
+                else -> null
+            } ?: return
             // 同一条通知重复更新（进度刷新）时只算一次
             val key = "$pkg|$title|$text"
             if (key == lastSignalKey) return
@@ -150,6 +158,26 @@ class ArrivalSignalService : NotificationListenerService() {
     }
 
     /**
+     * 系统助理（小米智能助理 / 华为智慧助手·今天 / OPPO 负一屏…）。
+     *
+     * 12306 的行程先到助理，助理再上超级岛；卡片读不到，但它发的那条通知能读。
+     * 助理还推天气/快递，所以文案判定走更严的 [ArrivalSignal.classifyAssistant]。
+     */
+    private fun isAssistantApp(pkg: String): Boolean {
+        if (ArrivalSignal.isAssistantPackage(pkg)) return true
+        assistantCache[pkg]?.let { return it }
+        val hit = try {
+            val pm = packageManager
+            val label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+            ArrivalSignal.isAssistantLabel(label)
+        } catch (_: Throwable) {
+            false
+        }
+        assistantCache[pkg] = hit
+        return hit
+    }
+
+    /**
      * 触发一条「行程结束」提醒。
      *
      * 冷却按「30 分钟内只提醒一次」算 —— 到站时高德会同时发通知 + 状态机也判停，
@@ -170,6 +198,11 @@ class ArrivalSignalService : NotificationListenerService() {
                 .putLong(SafeWalkPrefKey.journeyEndLastTs, now)
                 .putString(SafeWalkPrefKey.journeyEndLastKind, kind.name)
                 .apply()
+            // 这趟火车已经提醒过，车票提示就该退场：留着会在车站里再判一次「到站」
+            if (kind == JourneyEndPolicy.Kind.RAIL && RailTicketStore.load(this) != null) {
+                RailTicketStore.clear(this)
+                DiagLog.log("[$TAG] 车票行程已完成提醒，清除提示")
+            }
         } catch (t: Throwable) {
             DiagLog.log("[$TAG] 发送提醒失败: ${t.message}")
         }
@@ -237,10 +270,14 @@ class ArrivalSignalService : NotificationListenerService() {
         val deltaKm = if (prev == null) 0.0 else (prev.distanceTo(loc) / 1000.0)
         lastLoc = loc
         val kmh = if (loc.hasSpeed()) loc.speed * 3.6f else -1f
+        // 12306 购票短信给出「某车次 19:09 开」：发车 10 分钟后把这段时间标成铁路，
+        // 于是 C/K/T 字头 60~80 km/h 也不用去凑 90 km/h 的高铁门槛
+        val railHint = RailTicketStore.isRailWindow(this, System.currentTimeMillis())
+        policy.setRailHint(railHint)
         policy.onSample(kmh, loc.accuracy, deltaKm, loc.time.takeIf { it > 0 } ?: System.currentTimeMillis())
         val e = policy.poll() ?: return
         DiagLog.log("[$TAG] 速度状态机判停 | 场景=${e.kind} 距离=${"%.1f".format(e.distanceKm)}km "
-                + "峰值=${"%.0f".format(e.maxSpeedKmh)}km/h")
+                + "峰值=${"%.0f".format(e.maxSpeedKmh)}km/h 车票窗口=$railHint")
         fire(e.kind, "motion")
     }
 }

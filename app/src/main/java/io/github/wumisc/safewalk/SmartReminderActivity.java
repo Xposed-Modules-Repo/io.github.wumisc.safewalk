@@ -47,6 +47,8 @@ public final class SmartReminderActivity extends Activity {
     /** 【5.7.21】行程结束报平安开关与通知使用权状态 */
     private SwitchCompat swJourneyEnd;
     private TextView tvJourneyPerm;
+    /** 【5.7.23】12306 购票短信权限状态 */
+    private TextView tvSmsPerm;
     /**
      * 全部提醒开关，顺序即页面顺序。
      *
@@ -66,6 +68,8 @@ public final class SmartReminderActivity extends Activity {
     private volatile boolean locBusy = false;
     private static final int VOTE_WINDOW = 3;   // 连续 3 次同建议才落地（防抖）
     private static final int REQ_LOC = 3001;
+    /** 【5.7.23】收 12306 购票短信 */
+    private static final int REQ_SMS = 3002;
     private SeekBar seekTorch;
     private TextView[] modeChips;
     private String travelMode = "求职";
@@ -91,6 +95,7 @@ public final class SmartReminderActivity extends Activity {
         updateSummary();
         refreshModeChips();
         updateJourneyPermUi();
+        updateSmsPermUi();
 
         DiagLog.init(getApplicationContext());
         DiagLog.log("[smart] 打开智能提醒页 battery=" + swBattery.isChecked()
@@ -117,6 +122,7 @@ public final class SmartReminderActivity extends Activity {
         swNightTorchGait = findViewById(R.id.sw_night_torch_gait);
         swJourneyEnd = findViewById(R.id.sw_journey_end);
         tvJourneyPerm = findViewById(R.id.tv_journey_perm);
+        tvSmsPerm = findViewById(R.id.tv_sms_perm);
         swSocial = findViewById(R.id.sw_social);
         tvNightTime = findViewById(R.id.tv_night_time);
         swAutoMode = findViewById(R.id.sw_auto_mode);
@@ -162,6 +168,20 @@ public final class SmartReminderActivity extends Activity {
             }
         });
         findViewById(R.id.card_social).setOnClickListener(v -> swSocial.toggle());
+        // 【5.7.23】12306 购票短信：已授权就报当前记住的车次；没授权就地申请
+        findViewById(R.id.row_sms_perm).setOnClickListener(v -> {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECEIVE_SMS)
+                    == PackageManager.PERMISSION_GRANTED) {
+                String s = RailTicketStore.summary(this);
+                Toast.makeText(this, s == null
+                                ? "已授权：下次买票短信会自动记下车次与开车时刻"
+                                : "已记住：" + s,
+                        Toast.LENGTH_SHORT).show();
+            } else {
+                ActivityCompat.requestPermissions(this,
+                        new String[]{Manifest.permission.RECEIVE_SMS}, REQ_SMS);
+            }
+        });
         findViewById(R.id.row_night_time).setOnClickListener(v -> pickNightTime());
         findViewById(R.id.btn_all_on).setOnClickListener(v -> setAll(true));
         findViewById(R.id.btn_all_off).setOnClickListener(v -> setAll(false));
@@ -338,6 +358,27 @@ public final class SmartReminderActivity extends Activity {
         super.onResume();
         // 从系统设置页回来时，授权状态可能刚变，重算一次
         updateJourneyPermUi();
+        updateSmsPermUi();
+    }
+
+    /**
+     * 【5.7.23】12306 购票短信的状态文案。
+     *
+     * 已授权且记住了一趟车 → 直接把车次写出来（用户能据此判断有没有认错）；
+     * 已授权但还没收到短信 → 说明会记什么，不要写成「已生效」。
+     */
+    private void updateSmsPermUi() {
+        if (tvSmsPerm == null) return;
+        boolean granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECEIVE_SMS)
+                == PackageManager.PERMISSION_GRANTED;
+        if (!granted) {
+            tvSmsPerm.setText("未授权：火车那段只能按高铁速度猜");
+            return;
+        }
+        String plan = RailTicketStore.summary(this);
+        tvSmsPerm.setText(plan == null
+                ? "已授权：收到 12306 购票短信就记下车次与开车时刻"
+                : "已记住 " + plan + "；发车 10 分钟后开始按铁路判定");
     }
 
     private void updateSummary() {
@@ -422,6 +463,13 @@ public final class SmartReminderActivity extends Activity {
                 updateAutoUi();
                 Toast.makeText(this, "未授权定位，自动识别已关闭", Toast.LENGTH_SHORT).show();
             }
+        } else if (code == REQ_SMS) {
+            boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+            Toast.makeText(this, ok
+                            ? "已授权：下次收到 12306 购票短信会自动记下行程"
+                            : "未授权：火车到站仍按速度猜，可能晚几分钟",
+                    Toast.LENGTH_SHORT).show();
+            updateSmsPermUi();
         }
     }
 
