@@ -141,6 +141,23 @@ object ArrivalSignal {
     }
 
     /**
+     * 【5.7.24 诊断】这条通知值不值得记一行。
+     *
+     * 助理每天还推天气、快递、日程，全记下来会把 50 条环形缓冲塞满，
+     * 真正要看的「有通知但没认出来」反而被挤掉。所以只记带行程字样的。
+     */
+    @JvmStatic
+    fun looksRelevant(title: String?, text: String?): Boolean {
+        val body = ((title ?: "") + " " + (text ?: ""))
+        return DIAG_WORDS.any { body.contains(it) }
+    }
+
+    private val DIAG_WORDS = listOf(
+        "到达", "到站", "落地", "降落", "抵达", "车次", "航班",
+        "检票", "列车", "登机", "下客", "机场", "晚点"
+    )
+
+    /**
      * 【5.7.23】厂商助理通道的到站判定 —— 比普通出行类 App 严一档。
      *
      * 系统助理每天还会推天气、快递、日程，宽松匹配会把它们全认成「到了」。

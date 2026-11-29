@@ -504,6 +504,12 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- 【5.7.24】行程信号诊断：只读本机记录 + 复用 DiagUploader 上报，不导出。 -->
+        <activity
+            android:name=".JourneyDiagActivity"
+            android:exported="false"
+            android:label="行程信号诊断" />
+
         <!--
             12306 购票短信（App 进程）：收到后只解析、只落库，不弹任何东西。
             RECEIVE_SMS 是运行时权限，未授予时系统不会投递；

@@ -45,6 +45,14 @@ class SmsTicketReceiver : BroadcastReceiver() {
             RailTicketStore.save(c, ticket)
             val hm = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
                 .format(Date(ticket.depAtMs))
+            // 【5.7.24】短信这条也要进诊断：哪天用户说「我买了票却没反应」，
+            // 一看就知道是没收到、还是解析没认出来。
+            JourneySignalLog.record(
+                c, JourneySignalLog.CH_SMS, sender ?: "12306",
+                "${ticket.train} ${ticket.depStation} $hm",
+                ticket.arrCity?.let { "到达城市=$it" } ?: "-",
+                JourneyEndPolicy.Kind.RAIL
+            )
             DiagLog.log(
                 "[rail] 记下行程 ${ticket.train} ${ticket.depStation} 开车=$hm"
                     + (ticket.arrCity?.let { " 到达城市=$it" } ?: "")

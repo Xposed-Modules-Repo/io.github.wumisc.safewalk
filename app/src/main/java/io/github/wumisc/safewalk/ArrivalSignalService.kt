@@ -126,11 +126,24 @@ class ArrivalSignalService : NotificationListenerService() {
                 text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
             }
             // 两条通道：出行类 App 本身，或厂商助理转发上超级岛的那条
-            val kind = when {
-                isTravelApp(pkg) -> ArrivalSignal.classify(true, title, text)
-                isAssistantApp(pkg) -> ArrivalSignal.classifyAssistant(title, text)
-                else -> null
-            } ?: return
+            val travel = isTravelApp(pkg)
+            val assistant = !travel && isAssistantApp(pkg)
+            if (!travel && !assistant) return
+            val kind = if (travel) {
+                ArrivalSignal.classify(true, title, text)
+            } else {
+                ArrivalSignal.classifyAssistant(title, text)
+            }
+            // 【5.7.24】命中与未命中都留一行：没有「有通知但没认出来」的记录，
+            // 下一版只能继续猜文案。助理的天气/快递不带行程字样，不记，免得挤掉有用的。
+            if (kind != null || ArrivalSignal.looksRelevant(title, text)) {
+                JourneySignalLog.record(
+                    this,
+                    if (travel) JourneySignalLog.CH_APP else JourneySignalLog.CH_ASSISTANT,
+                    pkg, title, text, kind
+                )
+            }
+            if (kind == null) return
             // 同一条通知重复更新（进度刷新）时只算一次
             val key = "$pkg|$title|$text"
             if (key == lastSignalKey) return
@@ -278,6 +291,11 @@ class ArrivalSignalService : NotificationListenerService() {
         val e = policy.poll() ?: return
         DiagLog.log("[$TAG] 速度状态机判停 | 场景=${e.kind} 距离=${"%.1f".format(e.distanceKm)}km "
                 + "峰值=${"%.0f".format(e.maxSpeedKmh)}km/h 车票窗口=$railHint")
+        JourneySignalLog.record(
+            this, JourneySignalLog.CH_MOTION, "-",
+            "${"%.1f".format(e.distanceKm)}km ${"%.0f".format(e.maxSpeedKmh)}km/h",
+            "车票窗口=$railHint", e.kind
+        )
         fire(e.kind, "motion")
     }
 }

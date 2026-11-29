@@ -2,6 +2,7 @@ package io.github.wumisc.safewalk;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.location.Location;
@@ -49,6 +50,8 @@ public final class SmartReminderActivity extends Activity {
     private TextView tvJourneyPerm;
     /** 【5.7.23】12306 购票短信权限状态 */
     private TextView tvSmsPerm;
+    /** 【5.7.24】行程信号诊断条数与入口 */
+    private TextView tvJourneyDiag;
     /**
      * 全部提醒开关，顺序即页面顺序。
      *
@@ -96,6 +99,7 @@ public final class SmartReminderActivity extends Activity {
         refreshModeChips();
         updateJourneyPermUi();
         updateSmsPermUi();
+        updateJourneyDiagUi();
 
         DiagLog.init(getApplicationContext());
         DiagLog.log("[smart] 打开智能提醒页 battery=" + swBattery.isChecked()
@@ -123,6 +127,7 @@ public final class SmartReminderActivity extends Activity {
         swJourneyEnd = findViewById(R.id.sw_journey_end);
         tvJourneyPerm = findViewById(R.id.tv_journey_perm);
         tvSmsPerm = findViewById(R.id.tv_sms_perm);
+        tvJourneyDiag = findViewById(R.id.tv_journey_diag);
         swSocial = findViewById(R.id.sw_social);
         tvNightTime = findViewById(R.id.tv_night_time);
         swAutoMode = findViewById(R.id.sw_auto_mode);
@@ -168,6 +173,14 @@ public final class SmartReminderActivity extends Activity {
             }
         });
         findViewById(R.id.card_social).setOnClickListener(v -> swSocial.toggle());
+        // 【5.7.24】行程信号诊断：本机最近 50 条，出了问题能说清是没收到还是没认出来
+        findViewById(R.id.row_journey_diag).setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(this, JourneyDiagActivity.class));
+            } catch (Throwable t) {
+                DiagLog.log("[ui] 打开行程诊断失败: " + t.getMessage());
+            }
+        });
         // 【5.7.23】12306 购票短信：已授权就报当前记住的车次；没授权就地申请
         findViewById(R.id.row_sms_perm).setOnClickListener(v -> {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECEIVE_SMS)
@@ -359,6 +372,16 @@ public final class SmartReminderActivity extends Activity {
         // 从系统设置页回来时，授权状态可能刚变，重算一次
         updateJourneyPermUi();
         updateSmsPermUi();
+        updateJourneyDiagUi();
+    }
+
+    /** 【5.7.24】行程诊断入口副标：条数比任何文案都直观，0 条时明说没记录 */
+    private void updateJourneyDiagUi() {
+        if (tvJourneyDiag == null) return;
+        int n = JourneySignalLog.count(this);
+        tvJourneyDiag.setText(n == 0
+                ? "本机还没有记录"
+                : "本机已记 " + n + " 条；MISS 是收到过但没认出来的");
     }
 
     /**

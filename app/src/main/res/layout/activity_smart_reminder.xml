@@ -495,7 +495,34 @@
 
             <View style="@style/RowDivider" />
 
-            <!-- 「到场提示」（原卡片 id 保留在 card_social，开关仍是 sw_social） -->
+            <!-- 【5.7.24】行程信号诊断：最近 50 条判定记录，含「收到但没认出来」。
+                 不给普通用户看也行，但出了问题能一句话说清是没收到、还是没认出来。 -->
+            <LinearLayout
+                android:id="@+id/row_journey_diag"
+                style="@style/RowStyle">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/RowTitle"
+                        android:text="行程信号诊断" />
+
+                    <TextView
+                        android:id="@+id/tv_journey_diag"
+                        style="@style/RowHint"
+                        android:layout_marginTop="2dp"
+                        android:text="本机还没有记录" />
+                </LinearLayout>
+
+                <TextView style="@style/RowChevron" />
+            </LinearLayout>
+
+            <View style="@style/RowDivider" />
+
             <LinearLayout
                 android:id="@+id/card_social"
                 style="@style/RowStyle">

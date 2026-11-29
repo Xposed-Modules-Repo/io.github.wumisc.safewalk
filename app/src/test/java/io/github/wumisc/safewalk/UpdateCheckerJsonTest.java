@@ -18,11 +18,11 @@ public class UpdateCheckerJsonTest {
 
     @Test
     public void parsesLatestReleaseJson() {
-        String json = "{\"tag_name\":\"145-5.7.23-lx102\",\"name\":\"145\",\"draft\":false}";
+        String json = "{\"tag_name\":\"146-5.7.24-lx102\",\"name\":\"146\",\"draft\":false}";
         UpdateChecker.Release r = UpdateChecker.parseResponse(json);
         assertNotNull(r);
-        assertEquals(145, r.getVersionCode());
-        assertEquals("5.7.23-lx102", r.getVersionName());
+        assertEquals(146, r.getVersionCode());
+        assertEquals("5.7.24-lx102", r.getVersionName());
     }
 
     @Test
