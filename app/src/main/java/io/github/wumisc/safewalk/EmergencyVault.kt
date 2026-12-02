@@ -26,6 +26,14 @@ object EmergencyVault {
     @Volatile
     private var memoryCard: EmergencyCard? = null
 
+    /** 重建容器的应用 Context；只在 [init] 里赋值，供密文损坏时自愈使用。 */
+    @Volatile
+    private var appCtx: Context? = null
+
+    /** 自愈只做一次：同一进程里反复删容器没有意义，还会把可迁移的旧明文反复覆盖。 */
+    @Volatile
+    private var healed = false
+
     /** 是否真正加密落盘（供 UI 提示"本次未落盘"） */
     @JvmStatic
     fun isEncrypted(): Boolean = enc != null
@@ -40,6 +48,7 @@ object EmergencyVault {
         if (enc != null) return true
         return try {
             val app = ctx.applicationContext ?: ctx
+            appCtx = app
             val masterKey = MasterKey.Builder(app)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
                 .build()
@@ -137,8 +146,37 @@ object EmergencyVault {
         val sp = enc ?: return memoryCard ?: EmergencyCard()
         return try {
             EmergencyCard.fromJson(sp.getString(KEY_CARD, null))
+        } catch (t: Throwable) {
+            // 【5.7.24-lx103】AEADBadTagException = 密文与 AndroidKeyStore 里的密钥对不上。
+            // 换锁屏密码、从备份恢复、同包名重装后都会出现，此后**读也读不出、写也写不进**，
+            // 旧实现只是每进程打两行日志然后永远返回空卡 —— 用户看到的是「急救卡莫名清空」。
+            // 现在重建一次容器：旧明文若还在，migrateIfNeeded 会自动补回；同时留一条明确日志。
+            healCorruptStorage(t)
+            memoryCard ?: EmergencyCard()
+        }
+    }
+
+    /**
+     * 密文损坏自愈：删掉加密容器文件、丢弃旧 MasterKey 引用，重建一个可用容器。
+     * 只重建容器，不动旧明文 SharedPreferences（那里可能还有可迁移的原始急救卡）。
+     */
+    private fun healCorruptStorage(t: Throwable) {
+        if (healed) return
+        healed = true
+        val app = appCtx ?: return
+        EmergencyDiag.event(
+            EmergencyDiag.P_VAULT,
+            "encrypted_storage_reset: ${t.javaClass.simpleName}（密文与密钥失配，重建容器；旧明文保留）"
+        )
+        try {
+            app.deleteSharedPreferences(SafeWalkPrefKey.EMER_VAULT_PREFS)
         } catch (_: Throwable) {
-            EmergencyCard()
+        }
+        enc = null
+        init(app)
+        try {
+            migrateIfNeeded(app)
+        } catch (_: Throwable) {
         }
     }
 
@@ -154,7 +192,9 @@ object EmergencyVault {
             val ok = sp.edit().putString(KEY_CARD, card.toJson()).commit()
             if (ok) memoryCard = null else memoryCard = card
             ok
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            // 写时同样可能撞上密钥失配：先自愈再让用户重存，避免「点了保存但其实没落盘」
+            healCorruptStorage(t)
             memoryCard = card
             false
         }

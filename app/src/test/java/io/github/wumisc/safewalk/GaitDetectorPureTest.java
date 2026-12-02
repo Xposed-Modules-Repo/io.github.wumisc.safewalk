@@ -39,6 +39,31 @@ public class GaitDetectorPureTest {
                 + "否则预览永远不弹出（debug=" + g.debugInfo() + "）", triggered);
     }
 
+    /**
+     * 【5.7.24-lx103 回归】步数与时间戳必须同源。
+     *
+     * 真机日志里成片的「连续步=8/8 但原因=步流样本不足 跨度=0ms」，
+     * 根因是服务层那份 accelStepTs 与 GaitDetector 的 peakTs 入队条件不同，
+     * 断步清空后长度永久错位。现在形态判定直接读 peakTimestamps()，
+     * 这条断言锁死「任何时刻 步数 == 时间戳条数」。
+     */
+    @Test
+    public void peakTimestamps_stayInSyncWithConfirmedStepCount() {
+        GaitDetector g = new GaitDetector();
+        g.setConfirmSteps(8);
+        g.reset();
+        long t = 0L;
+        for (int i = 0; i < 600; i++) { // 12 秒正常步频
+            double sec = i / 50.0;
+            float ax = (float) (GRAVITY + 2.5 * Math.sin(2 * Math.PI * 1.8 * sec));
+            g.feedAcc(ax, 0f, 0f, t);
+            assertEquals("第 " + i + " 帧：时间戳条数必须等于合格步数（debug=" + g.debugInfo() + "）",
+                    g.confirmedStepCount(), g.peakTimestamps().size());
+            t += FRAME_MS;
+        }
+        assertTrue("正常步行应攒出合格步", g.confirmedStepCount() > 0);
+    }
+
     @Test
     public void normalWalk_confirmSteps2_feedAccTriggers() {
         GaitDetector g = new GaitDetector();

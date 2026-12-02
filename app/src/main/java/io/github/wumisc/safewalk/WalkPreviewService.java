@@ -240,10 +240,6 @@ public final class WalkPreviewService extends Service {
      * 且相邻间隔离散度受控），既在窗口上限内可达，又能把间歇抖动挡在外面。
      */
     private WalkConfirmPolicy accelPolicy;
-    /** 纯加速度判定用的合格步时间戳队列（每个真实合格步入队一次，断步清空） */
-    private final java.util.ArrayDeque<Long> accelStepTs = new java.util.ArrayDeque<>();
-    /** 上一帧看到的采集层合格步数，用于识别「本帧新增了一步」 */
-    private int lastAccelCountSeen = 0;
     /** 本段监听是否已说明过「为什么走纯加速度」（每段只说一次） */
     private boolean accelFallbackLogged = false;
     /**
@@ -1521,8 +1517,6 @@ public final class WalkPreviewService extends Service {
         lastStepTs = 0L;
         walkingStreakStartTs = 0L;
         lastGuardCountSnapshot = 0;
-        accelStepTs.clear();
-        lastAccelCountSeen = 0;
         accelFallbackLogged = false;
         // 新的一段监听：清掉节流状态，第一条诊断立刻可见
         DiagLog.resetThrottle("gait.hw");
@@ -1544,20 +1538,16 @@ public final class WalkPreviewService extends Service {
                 // 原生采集模块自带的防床上误触闸门，本轮修复不再绕开它。
                 boolean stepTick = gait.feedAcc(e.values[0], e.values[1], e.values[2]);
 
-                // ==== 合格步时间戳入队（纯加速度判定的形态依据）====
-                // 不能用 `confirmedStepCount()` 的增量来判断：那是滑动窗口大小，
-                // 满格 10 之后不再增长，新一步进来会同时挤掉最老一步，增量为 0。
-                // 所以以 stepTick（本帧构成一个合格步）为准；窗口未满时补一条增量判断。
-                int accelCnt = gait.confirmedStepCount();
-                if (stepTick || (accelCnt > lastAccelCountSeen && accelCnt > 0)) {
-                    recordAccelStep(now);
-                }
+                // ==== 时间戳来源统一 ====
+                // 【5.7.24-lx103】不再自己攒 `accelStepTs`：那份队列的入队条件与
+                // GaitDetector 的 `peakTs` 不一致，断步清空后两者会永久错位，
+                // 出现「连续步=8/8 但样本不足」的死锁。现在形态判定直接读
+                // `gait.peakTimestamps()`，与 `confirmedStepCount()` 同源同步。
                 // 【5.6.5】硬件计步通道不可用时，把加速度合格步当作今日步数的兜底来源；
                 // 通道 LIVE 时不重复累加（硬件绝对值会对齐，重复只会把数字顶高）。
                 if (stepTick && stepChannel() != StepHealthPolicy.Channel.LIVE) {
                     onStepObserved(1L, null);
                 }
-                lastAccelCountSeen = accelCnt;
 
                 // ==== [GUARD] 姿态 / 节律可信度闸门（修复「床上打开角落小窗」）====
                 // 上一轮为绕开「水平持握走路被 LAY_FLAT 卡住」加的并列判据
@@ -1644,9 +1634,6 @@ public final class WalkPreviewService extends Service {
                     // 步流中断超过 STREAK_GAP_MS：清掉连续计时，下次要重新连续走满才放行
                     walkingStreakStartTs = 0L;
                     lastGuardCountSnapshot = 0;   // 新一轮，允许再留一条 GUARD 痕迹
-                    // 纯加速度的步流同样作废：留着上一段的时间戳会让「跨度」虚长
-                    accelStepTs.clear();
-                    lastAccelCountSeen = 0;
                 }
 
                 // 被闸门拦下时留痕，真机自测一眼能看出「为什么没激活」。
@@ -1740,8 +1727,6 @@ public final class WalkPreviewService extends Service {
         gaitShowTs = 0L;
         walkingStreakStartTs = 0L;
         lastGuardCountSnapshot = 0;
-        accelStepTs.clear();
-        lastAccelCountSeen = 0;
     }
 
     // ========== 硬件计步器（防误触确认） ==========
@@ -2238,7 +2223,7 @@ public final class WalkPreviewService extends Service {
         WalkConfirmPolicy.Verdict v = accelPolicy.evaluate(
                 flatBlocked,
                 gait.confirmedStepCount(),
-                new java.util.ArrayList<>(accelStepTs),
+                gait.peakTimestamps(),
                 System.currentTimeMillis());
         logAccelVerdict(v);
         return v.pass;
@@ -2273,37 +2258,20 @@ public final class WalkPreviewService extends Service {
      * 不会被误判成「抖动」而让自动跟随失效 —— 宁可少拦一次，不可误杀走路。
      */
     private boolean accelStreamLongEnough() {
-        if (accelStepTs.size() < ACCEL_MIN_SPAN_STEPS) return true;
-        java.util.Iterator<Long> it = accelStepTs.descendingIterator();
-        long newest = 0L;
-        long oldest = 0L;
-        int n = 0;
-        while (it.hasNext() && n < ACCEL_MIN_SPAN_STEPS) {
-            long ts = it.next();
-            if (n == 0) newest = ts;
-            oldest = ts;
-            n++;
-        }
+        java.util.List<Long> sample = gait.peakTimestamps();
+        if (sample.size() < ACCEL_MIN_SPAN_STEPS) return true;
+        long newest = sample.get(sample.size() - 1);
+        long oldest = sample.get(sample.size() - ACCEL_MIN_SPAN_STEPS);
         return newest - oldest >= ACCEL_MIN_SPAN_MS;
-    }
-
-    /** 记录一个合格步的时间戳；队列只留最近一段步流，断步由调用方清空 */
-    private void recordAccelStep(long ts) {
-        accelStepTs.addLast(ts);
-        while (accelStepTs.size() > WalkConfirmPolicy.WINDOW_CAP + 4) {
-            accelStepTs.pollFirst();
-        }
-        while (!accelStepTs.isEmpty() && ts - accelStepTs.peekFirst() > 30_000L) {
-            accelStepTs.pollFirst();
-        }
     }
 
     /** 最近 [windowMs] 内记录的合格步数（诊断日志用） */
     private int accelStepsInWindow(long windowMs) {
         long now = System.currentTimeMillis();
+        java.util.List<Long> sample = gait.peakTimestamps();
         int n = 0;
-        for (java.util.Iterator<Long> it = accelStepTs.descendingIterator(); it.hasNext(); ) {
-            if (now - it.next() <= windowMs) n++;
+        for (int i = sample.size() - 1; i >= 0; i--) {
+            if (now - sample.get(i) <= windowMs) n++;
             else break;
         }
         return n;

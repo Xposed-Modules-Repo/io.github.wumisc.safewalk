@@ -35,16 +35,29 @@ object DiagUploader {
     /** 接口 Bearer 令牌（与后端 Pages Secret `UPLOAD_TOKEN` 一致）。 */
     private const val UPLOAD_TOKEN = "1c2bfe3bcf5a5b02d1a19b37c9a213327d0286b95d0d8fee"
 
-    private const val CONNECT_TIMEOUT = 8_000
-    private const val READ_TIMEOUT = 8_000
+    /**
+     * 【5.7.24-lx103】超时放宽到 15s / 25s。
+     *
+     * 旧值 8s 是国内移动网络到 `*.pages.dev` 的现实耗时区间：握手 + TLS + 上传
+     * 40~60KB 日志，弱网/晚高峰经常刚好卡在 8 秒，表现就是
+     * `[upload] 上报异常: SocketTimeoutException timeout`，但服务端其实完全正常
+     * （同一时刻从服务器侧 curl 该接口 1.9 秒返回 200）。
+     */
+    private const val CONNECT_TIMEOUT = 15_000
+    private const val READ_TIMEOUT = 25_000
     private const val TAIL_LINES = 400
     private const val MAX_LOG_CHARS = 60_000
+    /** 单次手动上报内的重试次数（不含首发）与退避基数 */
+    private const val RETRY_TIMES = 2
+    private const val RETRY_BACKOFF_MS = 2_500L
 
     private const val PREFS_NAME = "safewalk_xsp"
     /** 上次「成功」上报的时间戳键；失败不写，避免网络抖动后罚站十分钟。 */
     private const val KEY_LAST_OK_TS = "diag_upload_last_ok_ts"
     /** 服务端返回的短码（log_hash 前 8 位），用户反馈时报这个码即可对上号。 */
     private const val KEY_LAST_CODE = "diag_upload_last_code"
+    /** 失败待重传的整包文件（应用私有目录，不含任何额外数据） */
+    private const val PENDING_FILE = "diag-pending.json"
 
     /** 同一进程内的并发闸：连点两次不会真的发两个请求。 */
     private val inFlight = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -101,10 +114,10 @@ object DiagUploader {
         }
         Thread {
             val result = try {
-                uploadBlocking(app, note)
+                uploadWithRetry(app, note)
             } catch (t: Throwable) {
                 DiagLog.log("[upload] 上报异常: ${t.javaClass.simpleName} ${t.message}")
-                false to "网络不可用，日志仍保存在本地"
+                false to "网络不可用，日志仍保存在本地（已排队，联网后自动重传）"
             }
             if (result.first) {
                 prefs(app).edit().putLong(KEY_LAST_OK_TS, System.currentTimeMillis()).apply()
@@ -114,9 +127,110 @@ object DiagUploader {
         }.start()
     }
 
-    private fun uploadBlocking(ctx: Context, note: String?): Pair<Boolean, String> {
+    /**
+     * 【5.7.24-lx103】带重试与离线排队的上报。
+     *
+     * 失败分两类，处理不同：
+     * · **可重试**（连不上 / 超时 / 5xx / 429）：先原地退避重试 2 次，仍失败就把
+     *   整包写进 `filesDir/diag-pending.json`，等下次联网/下次启动再由
+     *   [flushPendingAsync] 补传；
+     * · **不可重试**（401 / 400 / 413）：令牌或包体问题，重试无意义，直接报错。
+     */
+    private fun uploadWithRetry(ctx: Context, note: String?): Pair<Boolean, String> {
         if (!isConfigured()) return false to "上报服务暂未配置"
 
+        val body = buildBody(ctx, note)
+        var lastCause = ""
+        var lastCode = 0
+        var retryable = true
+        for (attempt in 0..RETRY_TIMES) {
+            if (attempt > 0) {
+                try {
+                    Thread.sleep(RETRY_BACKOFF_MS * attempt)
+                } catch (_: InterruptedException) {
+                }
+                DiagLog.log("[upload] 第 ${attempt + 1} 次尝试（上次：$lastCause）")
+            }
+            val outcome = postOnce(body)
+            when (outcome) {
+                is Outcome.Ok -> {
+                    clearPending(ctx)
+                    DiagLog.log("[upload] 诊断日志已上报（${Build.MANUFACTURER} ${Build.MODEL}，尝试 ${attempt + 1} 次）")
+                    val short = outcome.code
+                    return if (short.isNotEmpty()) {
+                        saveLastCode(ctx, short)
+                        true to "已上传，短码 $short（反馈时报这个码即可）"
+                    } else {
+                        true to "诊断日志已上传，感谢反馈"
+                    }
+                }
+                is Outcome.HttpError -> {
+                    lastCode = outcome.code
+                    lastCause = "HTTP ${outcome.code}"
+                    retryable = outcome.code >= 500 || outcome.code == 408 || outcome.code == 429
+                    DiagLog.log("[upload] 上报 HTTP ${outcome.code}（第 ${attempt + 1} 次）")
+                }
+                is Outcome.NetError -> {
+                    lastCause = "${outcome.cause.javaClass.simpleName}: ${outcome.cause.message}"
+                    retryable = true
+                    DiagLog.log("[upload] 上报异常（第 ${attempt + 1} 次）: $lastCause")
+                }
+            }
+            if (!retryable) break
+        }
+        queuePending(ctx, body, lastCause)
+        val hint = when {
+            lastCode == 401 -> "上传失败（令牌失效），请更新 APK 或联系作者"
+            lastCode in 400..499 && lastCode != 408 && lastCode != 429 ->
+                "上传失败（HTTP $lastCode），日志仍保存在本地"
+            else -> "网络没连上上报服务器（$lastCause），日志已排队，联网后会重传"
+        }
+        return false to hint
+    }
+
+    /** 一次 POST。成功返回服务端短码（可能为空）；失败区分网络异常与 HTTP 错误。 */
+    private fun postOnce(body: ByteArray): Outcome {
+        val c = try {
+            (URL(ENDPOINT_URL).openConnection() as HttpURLConnection)
+        } catch (t: Throwable) {
+            return Outcome.NetError(t)
+        }
+        var code = 0
+        return try {
+            c.connectTimeout = CONNECT_TIMEOUT
+            c.readTimeout = READ_TIMEOUT
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            c.setRequestProperty("Authorization", "Bearer $UPLOAD_TOKEN")
+            c.setRequestProperty("User-Agent", "SafeWalk/${BuildConfig.VERSION_NAME}")
+            c.setFixedLengthStreamingMode(body.size)
+            c.outputStream.use { it.write(body) }
+            code = c.responseCode
+            if (code in 200..299) Outcome.Ok(readCodeQuietly(c)) else Outcome.HttpError(code)
+        } catch (t: Throwable) {
+            if (code in 200..299) Outcome.Ok("")   // 已落库但读响应失败，不算失败
+            else Outcome.NetError(t)
+        } finally {
+            try { c.disconnect() } catch (_: Throwable) {}
+        }
+    }
+
+    private fun readCodeQuietly(c: HttpURLConnection): String = try {
+        val text = c.inputStream.use { it.readBytes() }.toString(Charsets.UTF_8)
+        JSONObject(text).optString("code", "")
+    } catch (_: Throwable) {
+        ""
+    }
+
+    /** 上报结果（内部用，避免用 null 混着表达两种失败） */
+    private sealed class Outcome {
+        class Ok(val code: String) : Outcome()
+        class HttpError(val code: Int) : Outcome()
+        class NetError(val cause: Throwable) : Outcome()
+    }
+
+    private fun buildBody(ctx: Context, note: String?): ByteArray {
         val env = buildEnv()
         val raw = DiagLog.tail(TAIL_LINES)
         val logText = redact(raw)
@@ -135,49 +249,69 @@ object DiagUploader {
                 logText
             })
         }
-        val body = payload.toString().toByteArray(Charsets.UTF_8)
+        return payload.toString().toByteArray(Charsets.UTF_8)
+    }
 
-        val c = (URL(ENDPOINT_URL).openConnection() as HttpURLConnection).apply {
-            connectTimeout = CONNECT_TIMEOUT
-            readTimeout = READ_TIMEOUT
-            requestMethod = "POST"
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            setRequestProperty("Authorization", "Bearer $UPLOAD_TOKEN")
-            setRequestProperty("User-Agent", "SafeWalk/${BuildConfig.VERSION_NAME}")
-            setFixedLengthStreamingMode(body.size)
-        }
-        return try {
-            c.outputStream.use { it.write(body) }
-            when (val code = c.responseCode) {
-                in 200..299 -> {
-                    val short = readShortCode(c, ctx)
-                    DiagLog.log("[upload] 诊断日志已上报（env=${env["model"]}）")
-                    if (short.isNotEmpty()) {
-                        true to "已上传，短码 $short（反馈时报这个码即可）"
-                    } else {
-                        true to "诊断日志已上传，感谢反馈"
-                    }
-                }
-                else -> {
-                    DiagLog.log("[upload] 上报 HTTP $code")
-                    false to "上传失败（HTTP $code），日志仍保存在本地"
-                }
-            }
-        } finally {
-            c.disconnect()
+    private fun pendingFile(ctx: Context) = java.io.File(ctx.filesDir, PENDING_FILE)
+
+    private fun queuePending(ctx: Context, body: ByteArray, cause: String) {
+        try {
+            pendingFile(ctx).writeBytes(body)
+            DiagLog.log("[upload] 已排队待重传（$cause，${body.size / 1024}KB）")
+        } catch (t: Throwable) {
+            DiagLog.log("[upload] 排队失败: ${t.message}")
         }
     }
 
-    /** 读服务端回的短码；任何异常都当没有，不让它影响上传成功这件事。 */
-    private fun readShortCode(c: HttpURLConnection, ctx: Context): String {
-        return try {
-            val text = c.inputStream.use { it.readBytes() }.toString(Charsets.UTF_8)
-            val code = JSONObject(text).optString("code", "")
-            if (code.isEmpty()) "" else code.also { saveLastCode(ctx, it) }
+    private fun clearPending(ctx: Context) {
+        try {
+            val f = pendingFile(ctx)
+            if (f.exists()) f.delete()
         } catch (_: Throwable) {
-            ""
         }
+    }
+
+    /**
+     * 补传上次失败的包。App 启动时在后台调一次即可：不弹 Toast、不抢用户操作，
+     * 成功失败都只落一行日志。未同意上传 / 无待传包 / 冷却中都是空操作。
+     */
+    @JvmStatic
+    fun flushPendingAsync(ctx: Context) {
+        val app = ctx.applicationContext ?: ctx
+        if (!hasConsented(app)) return
+        val f = pendingFile(app)
+        if (!f.exists()) return
+        if (!inFlight.compareAndSet(false, true)) return
+        Thread {
+            try {
+                val body = try { f.readBytes() } catch (_: Throwable) { return@Thread }
+                var ok = false
+                for (attempt in 0..RETRY_TIMES) {
+                    if (attempt > 0) {
+                        try { Thread.sleep(RETRY_BACKOFF_MS * attempt) } catch (_: InterruptedException) {}
+                    }
+                    when (val outcome = postOnce(body)) {
+                        is Outcome.Ok -> {
+                            ok = true
+                            clearPending(app)
+                            DiagLog.log("[upload] 待传日志补传成功（${body.size / 1024}KB，第 ${attempt + 1} 次）")
+                        }
+                        is Outcome.HttpError -> {
+                            DiagLog.log("[upload] 待传日志补传 HTTP ${outcome.code}")
+                            if (outcome.code in 400..499 && outcome.code != 408 && outcome.code != 429) {
+                                clearPending(app)   // 包体/令牌问题，留着也传不上去
+                            }
+                        }
+                        is Outcome.NetError -> {
+                            DiagLog.log("[upload] 待传日志补传异常: ${outcome.cause.javaClass.simpleName}")
+                        }
+                    }
+                    if (ok) break
+                }
+            } finally {
+                inFlight.set(false)
+            }
+        }.start()
     }
 
     private fun saveLastCode(ctx: Context, code: String) {

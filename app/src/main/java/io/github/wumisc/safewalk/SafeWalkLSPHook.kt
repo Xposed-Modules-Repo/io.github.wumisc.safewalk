@@ -253,6 +253,12 @@ class SafeWalkLSPHook : SensorEventListener {
         }
         val delta = total - lastAppStepTotal
         val previousTotal = lastAppStepTotal
+        // 供数间隔 EMA：只统计「上一次也是正常供数」的间隔，会话切换/回退不参与
+        if (lastAppStepFeedAt > 0L && elapsed > lastAppStepFeedAt) {
+            val gap = (elapsed - lastAppStepFeedAt).coerceAtMost(180_000L)
+            appFeedGapEmaMs = if (appFeedGapEmaMs == 0L) gap
+            else (appFeedGapEmaMs * 7L + gap * 3L) / 10L
+        }
         lastAppStepTotal = total
         lastAppStepFeedAt = elapsed
         if (delta <= 0L) return
@@ -287,6 +293,14 @@ class SafeWalkLSPHook : SensorEventListener {
     /** 最近一次 App 供数的单调时刻：供数在线时抑制本地传感器，避免同一步算两遍。 */
     private var lastAppStepFeedAt = 0L
     /**
+     * 【5.7.24-lx103】App 两次供数之间的间隔 EMA（毫秒），0 = 还没测出来。
+     *
+     * 判停门槛必须跟着供数节拍走：心跳是 45 秒一拍，一次心跳只带一个绝对步数，
+     * 两次心跳之间天然「没步」。用固定的 20 秒门槛判停，等于每次心跳后 20 秒
+     * 必然判定「停下」——真机 14:11:10 刚激活、14:11:39 就判停收起，正是这条。
+     */
+    private var appFeedGapEmaMs = 0L
+    /**
      * 传感器**原始回调**总数（不管有没有凑成合格步）。
      *
      * 4.4.0 的零步数探针只盯 [stepEventCount]，把「静止 / 持握看日志但传感器
@@ -311,6 +325,8 @@ class SafeWalkLSPHook : SensorEventListener {
      * SystemUI 重启后钩子没回来时也能立刻变成「注入失联」而不是一直显示旧的“已就绪”。
      */
     private var lastStatusPingTs = 0L
+    /** 上次状态心跳广播的指纹（触发源/锚点数/框架/API）；变了才广播，避免每分钟写 SP */
+    private var lastStatusPingKey = ""
 
     /** 【状态概览】运行框架名（LSPosed / KernelSU 侧 libxposed 实现名），由模块入口注入。 */
     private var hookFrameworkName = ""
@@ -474,7 +490,26 @@ class SafeWalkLSPHook : SensorEventListener {
     private fun masterEnabled() = pref(SafeWalkPrefKey.masterEnable, true)
     // 默认步数阈值 50、静置重置 20 秒，均可在「行走模式」二级菜单调整
     private fun stepThreshold() = pref(SafeWalkPrefKey.stepThreshold, 50)
-    private fun staticResetMs() = pref(SafeWalkPrefKey.staticResetSec, 20) * 1000L
+    /**
+     * 判停门槛（毫秒）。
+     *
+     * 【5.7.24-lx103】在「App 供数」这一段里不能只看用户配置：
+     * 供数走 45 秒心跳，一次心跳才带一个累计值，两次心跳之间 0 步是**正常现象**，
+     * 不是停下。固定 20 秒门槛会在每次心跳后 20 秒把行走判停、收起预览，
+     * 走一路弹一路收一路。
+     *
+     * 处理：供数在线时，门槛取「观测到的供数间隔 + 半个心跳」与用户配置的较大值。
+     * 真停下后最晚一个供数周期就会判停（界面上由 App 侧 12~20 秒判停先收窗），
+     * 不会把「停下」漏过去，也不会再把「走着」误判成停。
+     */
+    private fun staticResetMs(): Long {
+        val configured = pref(SafeWalkPrefKey.staticResetSec, 20) * 1000L
+        val appFed = lastAppStepTotal >= 0L &&
+            SystemClock.elapsedRealtime() - lastAppStepFeedAt < KeepAlivePolicy.HEARTBEAT_TIMEOUT_MS
+        if (!appFed) return configured
+        val cadence = if (appFeedGapEmaMs > 0L) appFeedGapEmaMs else KeepAlivePolicy.HEARTBEAT_INTERVAL_MS
+        return maxOf(configured, cadence + KeepAlivePolicy.HEARTBEAT_INTERVAL_MS / 2)
+    }
 
     // ========== Hook 入口 ==========
 
@@ -1010,6 +1045,7 @@ class SafeWalkLSPHook : SensorEventListener {
         lastStepLogTs = 0L
         lastSummaryTs = 0L
         lastStatusPingTs = 0L
+        lastStatusPingKey = ""
         lastFallbackTryTs = 0L
         lastBatteryWarnTs = 0L
         // 重新挂锚点 / 兜底通道的标记也要放开，否则新一代会被旧标记挡住
@@ -1268,10 +1304,16 @@ class SafeWalkLSPHook : SensorEventListener {
             val now = System.currentTimeMillis()
             refreshConfig()
 
-            // 【状态概览 · 60 秒心跳】只看时间戳，不改任何判定逻辑
+            // 【状态概览 · 60 秒心跳】只在「内容真的变了」时广播。
+            // 旧写法每分钟无条件发一次：App 侧每次都要取安装指纹、写 6 个 SP key，
+            // 一天 1440 次落盘，纯属白耗电与闪存磨损，日志里也刷成一片 [PERM]。
             if (now - lastStatusPingTs >= 60_000L) {
                 lastStatusPingTs = now
-                currentApplication()?.let { notifyModuleReady(it) }
+                val pingKey = "$initTrigger|$anchorsHooked|${hookFrameworkName}|$hookApiVersion"
+                if (pingKey != lastStatusPingKey) {
+                    lastStatusPingKey = pingKey
+                    currentApplication()?.let { notifyModuleReady(it) }
+                }
             }
 
             if (!masterEnabled()) {
@@ -1565,12 +1607,16 @@ class SafeWalkLSPHook : SensorEventListener {
     }
 
     private fun checkSitRemind(now: Long) {
-        if (lastStepTs == 0L) return
+        // 【5.7.24-lx103】模块刚注入 / SystemUI 刚重启时 lastStepTs 还是 0。
+        // 旧写法直接 return，等于「重启前坐了 3 小时，重启后 2 小时内一次久坐提醒都不会有」。
+        // 没有步数基线时用本会话启动时刻兜底：坐满 2 小时照样提醒。
+        val lastActivity = if (lastStepTs != 0L) lastStepTs else initTs
+        if (lastActivity == 0L) return
         // 深夜不弹「久坐」：人躺在床上 8 小时不动，是睡觉，不是久坐。
         // 原来的判据只有「2 小时没走」，凌晨三点准时把人叫醒，
         // 这种提醒属于纯粹的骚扰，用户第一件事就是把它关掉。
         if (isNightTime()) return
-        if (now - lastStepTs > SIT_REMIND_MS && now - lastSitRemindTs > DAILY_COOLDOWN) {
+        if (now - lastActivity > SIT_REMIND_MS && now - lastSitRemindTs > DAILY_COOLDOWN) {
             if (pref(SafeWalkPrefKey.enableSitHealthRemind, true)) {
                 notifyApp(WalkPreviewService.NOTIFY_SIT)
                 lastSitRemindTs = now

@@ -254,8 +254,8 @@ class SafeWalkNotificationManager(private val ctx: Context) {
      *              通用文案（手动测试走这条）。
      */
     @JvmOverloads
-    fun idReminder(scene: String? = null) {
-        if (!checkCooldown(ID_IDCARD)) return
+    fun idReminder(scene: String? = null): Boolean {
+        if (!checkCooldown(ID_IDCARD)) return false
         val msg = when (scene) {
             "旅游" -> "已到车站/机场/景区一带：身份证、护照贴身放好，过安检、办入住后记得取回。"
             "求职" -> "已到面试地点：进门登记要出示身份证，走时别落在前台。"
@@ -263,6 +263,7 @@ class SafeWalkNotificationManager(private val ctx: Context) {
         }
         val title = if (scene.isNullOrBlank()) "SafeWalk 证件提醒" else "SafeWalk 证件提醒 · $scene"
         notify(ID_IDCARD, baseBuilder(title, msg))
+        return true
     }
 
     fun sitRemind() {
@@ -321,10 +322,11 @@ class SafeWalkNotificationManager(private val ctx: Context) {
      * @param kind 场所类别，带上后标题会显示「· 求职」，用户一眼知道为什么现在弹。
      */
     @JvmOverloads
-    fun socialTip(text: String, kind: String? = null) {
-        if (!checkCooldown(ID_SOCIAL)) return
+    fun socialTip(text: String, kind: String? = null): Boolean {
+        if (!checkCooldown(ID_SOCIAL)) return false
         val title = if (kind.isNullOrBlank()) "SafeWalk 社交提示" else "SafeWalk 到场提示 · $kind"
         notify(ID_SOCIAL, baseBuilder(title, text))
+        return true
     }
 
     /**

@@ -118,6 +118,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         // App 进程日志出口：与 SystemUI 进程的 Hook 日志写同一套规则，
         // 优先 /storage/emulated/0/Android/Travel safely/，写不进自动降级
         DiagLog.init(getApplicationContext());
+        // 【5.7.24-lx103】上次上传失败时把整包排了队，进 App 顺手补传一次：
+        // 后台线程、不弹提示、不阻塞首屏；没同意上传或没有待传包时是空操作。
+        DiagUploader.flushPendingAsync(getApplicationContext());
         // 【配置防丢】数据被清 / 重装后，先从外部备份恢复行走模式等设置，
         // 必须放在 initUI() 读配置之前，否则首页会先按默认值渲染一遍。
         ConfigBackup.restoreIfNeeded(getApplicationContext());

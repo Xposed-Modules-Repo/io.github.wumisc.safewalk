@@ -638,6 +638,21 @@ class GaitDetector {
     fun confirmedStepCount(): Int = peakIntervals.size
 
     /**
+     * 【5.7.24-lx103】合格步峰的时间戳快照（升序），与 [confirmedStepCount] **共用同一队列**。
+     *
+     * 为什么必须从这里取、不再由服务层另存一份：服务层原来维护 parallel 的
+     * `accelStepTs`，入队条件与本队列不同（`stepTick` 与「累计数变多」两条），
+     * 断步清空后两者长度就永久错位。真机日志里成片的
+     * `⛔ 纯加速度暂不放行 | 原因=步流样本不足 连续步=8/8 跨度=0ms`
+     * 正是这个错位：计数 8、时间戳 0，`WalkConfirmPolicy` 只能一直拒绝激活。
+     *
+     * 现在时间戳与步数同源（`peakTs` 与 `peakIntervals` 在入队、剔除、断步处
+     * 一律同步增删），判走看到的样本数恒等于步数，不会再出现「有步没时间」。
+     * 返回副本，调用方随便读，不会把内部队列结构暴露出去。
+     */
+    fun peakTimestamps(): List<Long> = java.util.ArrayList(peakTs)
+
+    /**
      * 【5.7.6】最近这批合格步的平均步频（Hz）。没有合格步时返回 0。
      *
      * 只读派生值：步间隔队列的平均倒数。诊断日志与采样率回归单测用它，

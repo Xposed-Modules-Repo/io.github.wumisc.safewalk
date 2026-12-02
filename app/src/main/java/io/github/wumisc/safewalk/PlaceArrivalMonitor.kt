@@ -241,7 +241,13 @@ object PlaceArrivalMonitor {
                 DiagLog.log("[place] 到达「旅游」场所（grid=${gridTag(grid)}），该地点今天已提醒过，跳过")
                 return
             }
-            nm.idReminder(kind)
+            // 【5.7.24-lx103】只有**真的弹出来**才记「这个地点已提醒」。
+            // 旧写法不管通知冷却/渠道静音都直接 mark：用户当场看不到提醒，
+            // 接下来 24 小时这块地方也不会再提，现象就是「到了车站一次都没提醒」。
+            if (!nm.idReminder(kind)) {
+                DiagLog.log("[place] 到达「旅游」场所但提醒被冷却/静音拦下，不记已提醒（下次采样重试）")
+                return
+            }
             mark(prefs, key, now)
             DiagLog.log("[place] ✅ 到达「旅游」场所（grid=${gridTag(grid)}）→ 已发证件提醒 | 地址=${adminPrefix(addr)}")
             return
@@ -259,7 +265,10 @@ object PlaceArrivalMonitor {
             DiagLog.log("[place] 到达「$kind」场所（grid=${gridTag(grid)}），该地点已提醒过，跳过")
             return
         }
-        nm.socialTip(tips.joinToString("；"), kind)
+        if (!nm.socialTip(tips.joinToString("；"), kind)) {
+            DiagLog.log("[place] 到达「$kind」场所但提示被冷却/静音拦下，不记已提醒（下次采样重试）")
+            return
+        }
         mark(prefs, key, now)
         DiagLog.log("[place] ✅ 到达「$kind」场所（grid=${gridTag(grid)}）→ 已发到场提示 | 地址=${adminPrefix(addr)}")
     }

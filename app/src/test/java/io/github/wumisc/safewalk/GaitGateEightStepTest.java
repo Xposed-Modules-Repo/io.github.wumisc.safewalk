@@ -365,8 +365,12 @@ public class GaitGateEightStepTest {
         // 否决必须发生在「刷新步流时间戳」之前，否则抖动已经污染了 lastStepTs
         assertTrue("跨度闸必须在 qualified 维护步流之前生效",
                 serviceSrc.indexOf(gateCall) < serviceSrc.indexOf("if (qualified) {"));
+        // 【5.7.24-lx103】时间戳来源已统一到 GaitDetector.peakTimestamps()，
+        // 不再维护服务层那份会与步数错位的 accelStepTs 平行队列。
         assertTrue("样本不足 8 条时不得否决（宁可少拦，不可误杀走路）",
-                serviceSrc.contains("if (accelStepTs.size() < ACCEL_MIN_SPAN_STEPS) return true;"));
+                serviceSrc.contains("if (sample.size() < ACCEL_MIN_SPAN_STEPS) return true;"));
+        assertTrue("跨度闸必须读与步数同源的 peakTimestamps()",
+                serviceSrc.contains("gait.peakTimestamps()"));
     }
 
     @Test
