@@ -443,6 +443,7 @@ object DiagLog {
         val c = out ?: return
         out = null
         outFor = null
+        flushQueued.set(false)
         try {
             c.flush()
         } catch (_: Throwable) {
@@ -452,6 +453,25 @@ object DiagLog {
         } catch (_: Throwable) {
         }
     }
+
+    /**
+     * 【5.7.24-lx104 稳定性】落盘用的单线程。
+     *
+     * 旧实现的 flush 发生在**调用者线程**上：传感器回调（60ms 一帧）、主线程 tick、
+     * 甚至 SystemUI 的 check() 里都可能撞上一次 8KB 的写盘。日志目录常在
+     * `/storage/emulated/0/…`（FUSE），一次 flush 几十毫秒很正常，直接表现为
+     * 传感器回调抖动、主线程掉帧，极端情况下主线程卡到 ANR 边缘。
+     *
+     * 现在写入仍然在调用者线程（只是一次内存拷贝，微秒级），真正的 flush 丢给
+     * 这条守护线程。同一个时刻只允许一拍排队（[flushQueued]），高频日志不会
+     * 堆出一串任务；线程只在需要时创建一次，进程退出时守护线程自动消失。
+     */
+    private val flushExec: java.util.concurrent.ExecutorService by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "SafeWalk-diag-io").apply { isDaemon = true }
+        }
+    }
+    private val flushQueued = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /**
      * 【5.6.15】对方进程（App）清空重建了 diag.log：释放本进程的旧写流与旧缓冲。
@@ -531,16 +551,35 @@ object DiagLog {
         }
     }
 
-    /** 累计 8 条或超过 800ms 落盘一次 */
+    /** 累计 8 条或超过 800ms 落盘一次（真正 flush 交给 IO 线程，调用者不阻塞） */
     private fun maybeFlush(o: BufferedOutputStream) {
         val now = SystemClock.uptimeMillis()
-        if (pendingLines >= 8 || now - lastFlushMs >= 800L) {
+        if (pendingLines < 8 && now - lastFlushMs < 800L) return
+        // 已有一拍在排队：把这次并进去，避免任务堆积
+        if (!flushQueued.compareAndSet(false, true)) return
+        lastFlushMs = now
+        try {
+            flushExec.execute {
+                try {
+                    synchronized(ringLock) {
+                        try {
+                            out?.flush()
+                        } catch (_: Throwable) {
+                        }
+                        pendingLines = 0
+                    }
+                } finally {
+                    flushQueued.set(false)
+                }
+            }
+        } catch (_: Throwable) {
+            // 线程池拒绝（进程收尾）时退回同步写，宁可慢一次也不能丢数据
+            flushQueued.set(false)
             try {
                 o.flush()
             } catch (_: Throwable) {
             }
             pendingLines = 0
-            lastFlushMs = now
         }
     }
 

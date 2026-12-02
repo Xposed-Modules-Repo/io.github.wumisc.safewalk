@@ -44,4 +44,36 @@ public class PowerPolicyTest {
         // 契约：快档必须真的比静置档快，否则「省电计划」名存实亡
         org.junit.Assert.assertTrue(PowerPolicy.ACTIVE_MS < PowerPolicy.IDLE_ON_MS);
     }
+
+    /**
+     * 【5.7.24-lx104】熄屏静置是常驻时间最长的一段（整夜），必须比亮屏静置更慢；
+     * 但「在走 / 预览显示」要压过熄屏，否则熄屏走路时判停与提醒会迟钝。
+     */
+    @Test
+    public void screenOff_idle_slowsDown() {
+        assertEquals(PowerPolicy.SCREEN_OFF_MS,
+                PowerPolicy.tickIntervalMs(true, false, false, false));
+        org.junit.Assert.assertTrue(PowerPolicy.SCREEN_OFF_MS > PowerPolicy.IDLE_ON_MS);
+    }
+
+    @Test
+    public void screenOff_butWalkingOrPreview_staysFast() {
+        assertEquals(PowerPolicy.ACTIVE_MS,
+                PowerPolicy.tickIntervalMs(true, true, false, false));
+        assertEquals(PowerPolicy.ACTIVE_MS,
+                PowerPolicy.tickIntervalMs(true, false, true, false));
+    }
+
+    @Test
+    public void screenOff_masterOff_staysIdleOff() {
+        assertEquals(PowerPolicy.IDLE_OFF_MS,
+                PowerPolicy.tickIntervalMs(false, false, false, false));
+    }
+
+    /** 旧的三参调用必须与「屏幕亮着」完全等价，避免兼容层悄悄改行为 */
+    @Test
+    public void threeArgOverload_equalsScreenOn() {
+        assertEquals(PowerPolicy.tickIntervalMs(true, false, false, true),
+                PowerPolicy.tickIntervalMs(true, false, false));
+    }
 }

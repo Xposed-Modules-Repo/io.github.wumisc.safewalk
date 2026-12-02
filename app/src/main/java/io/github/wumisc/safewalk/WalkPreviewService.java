@@ -107,6 +107,17 @@ public final class WalkPreviewService extends Service {
     /** [stepBadgeTextCache] 对应的步数；-1 = 未构建 */
     private long stepBadgeStepsBuilt = -1L;
     private long lastStepFlushTs = 0L;
+    /**
+     * 【5.7.24-lx104 功耗】夜间手电两项时钟的上次落盘值。
+     *
+     * 旧写法每个 gaitTick 都无条件 `sp.edit()...apply()`，其中 `torchLastWalkTs`
+     * 在走路时**每拍都变**（1 秒一次），等于走一小时就写 3600 次 SharedPreferences
+     * （每次一条磁盘记录 + 一次 fsync 调度）。这两个值只用于「停走满 10 分钟作废否决」，
+     * 分钟级精度完全够，没必要秒级落盘。
+     */
+    private long lastPersistedTorchManualOff = Long.MIN_VALUE;
+    private long lastPersistedTorchWalkTs = Long.MIN_VALUE;
+    private long lastTorchWalkPersistAt = 0L;
     /** dayKey 缓存：上次算出的日 key 与其时间戳（见 [DAY_KEY_CACHE_MS]） */
     private String stepDayKeyCache = "";
     private long stepDayKeyCacheTs = 0L;
@@ -315,6 +326,12 @@ public final class WalkPreviewService extends Service {
     private final Runnable gaitTick = new Runnable() {
         @Override
         public void run() {
+          // 【5.7.24-lx104 稳定性】整段包 try/finally：旧写法只有中间几条提醒各自
+          // 兜异常，开头的判停与结尾的排程在 try 外。判停里任何一次策略/传感器
+          // 取值抛异常（例如步态窗口正好在并发清理），这条 self-rescheduling 链
+          // 就永久断掉——服务还在、通知还在，但判走/判停/久走/夜间全部无声停摆。
+          // 现在异常只丢这一拍，下一拍照常排上。
+          try {
             long now = System.currentTimeMillis();
             long stopMs = Math.max(MIN_STOP_SEC, Math.min(30,
                     SafePrefs.getInt(sp, SafeWalkPrefKey.gaitStopSec, DEFAULT_STOP_SEC))) * 1000L;
@@ -399,7 +416,12 @@ public final class WalkPreviewService extends Service {
                 DiagLog.logThrottled("night.solo", "err", "[night-solo] 评估异常: " + t.getMessage());
             }
             updateStepBadge(now);
+          } catch (Throwable t) {
+            DiagLog.logThrottled("gait.tick", "err",
+                    "[walk] 巡检异常（已丢这一拍，下一拍继续）: " + t.getMessage(), 2_000L, 30_000L);
+          } finally {
             gaitHandler.postDelayed(this, nextGaitIntervalMs());
+          }
         }
     };
 
@@ -408,6 +430,19 @@ public final class WalkPreviewService extends Service {
 
     /** 静止且未显示：3 秒一次就够，省掉 2/3 的唤醒 */
     private static final long GAIT_TICK_IDLE_MS = 3000L;
+
+    /**
+     * 【5.7.24-lx104】熄屏 + 静止 + 未显示：8 秒一次。
+     *
+     * 睡眠时段是这个前台服务最长的一段生存期，原来 3 秒一拍、每拍读 5~6 个
+     * SharedPreferences 并算一遍久走/夜间累计，整夜上万次唤醒。所有判据都用
+     * 绝对时间戳，放宽到 8 秒只会让「判定发生的那一刻」晚到几秒，累计分钟数不变。
+     * 一有步子或小窗显示，下一拍立刻回到 1 秒档。
+     */
+    private static final long GAIT_TICK_SCREEN_OFF_MS = 8000L;
+
+    /** 夜间手电两项时钟的落盘节流：只用于「停走满 10 分钟作废否决」，分钟级足够 */
+    private static final long TORCH_CLOCK_PERSIST_MS = 60_000L;
 
     /**
      * 【5.6.0 省电】gaitTick 自适应节拍。
@@ -422,7 +457,8 @@ public final class WalkPreviewService extends Service {
      */
     private long nextGaitIntervalMs() {
         boolean active = gaitWalking || overlay.getShowing();
-        return active ? GAIT_TICK_ACTIVE_MS : GAIT_TICK_IDLE_MS;
+        if (active) return GAIT_TICK_ACTIVE_MS;
+        return screenInteractive ? GAIT_TICK_IDLE_MS : GAIT_TICK_SCREEN_OFF_MS;
     }
     /**
      * 被 Hook 让路（手电/相机应用/总开关关闭）强制收起时置 true，
@@ -1268,12 +1304,22 @@ public final class WalkPreviewService extends Service {
         }
         boolean torchWithPreview = torchForceOn || NightTorchManualPolicy.autoLit(
                 linkEnabled, night, manualOffTs, gaitWalking, lastWalkTs, torchNow);
-        try {
-            sp.edit()
-                .putLong(SafeWalkPrefKey.torchManualOffTs, manualOffTs)
-                .putLong(SafeWalkPrefKey.torchLastWalkTs, lastWalkTs)
-                .apply();
-        } catch (Throwable ignored) {
+        // 【5.7.24-lx104 功耗】只在真的变了才落盘：否决时间戳变化立即写；
+        // 行走时间戳按 60 秒节流写。停走时 lastWalkTs 不再变，自然不再写。
+        boolean manualChanged = manualOffTs != lastPersistedTorchManualOff;
+        boolean walkChanged = lastWalkTs != lastPersistedTorchWalkTs;
+        if (manualChanged
+                || (walkChanged && torchNow - lastTorchWalkPersistAt >= TORCH_CLOCK_PERSIST_MS)) {
+            try {
+                sp.edit()
+                    .putLong(SafeWalkPrefKey.torchManualOffTs, manualOffTs)
+                    .putLong(SafeWalkPrefKey.torchLastWalkTs, lastWalkTs)
+                    .apply();
+                lastPersistedTorchManualOff = manualOffTs;
+                lastPersistedTorchWalkTs = lastWalkTs;
+                lastTorchWalkPersistAt = torchNow;
+            } catch (Throwable ignored) {
+            }
         }
 
         // 【4.9.0 小窗自定义】HUD 文案默认关：早期那句「路况预览中 · 增强对比度」

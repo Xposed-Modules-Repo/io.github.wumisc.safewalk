@@ -78,4 +78,31 @@ public class DiagLogTest {
         DiagLog.logThrottled(key, "reason", afterReset, 60_000L, 60_000L);
         assertTrue("reset 后仍发不出", DiagLog.snapshot().contains(afterReset));
     }
+
+    /**
+     * 【5.7.24-lx104】flush 挪到独立 IO 线程后，数据不能丢：
+     * 写一批日志 → flushNow → 文件里必须真的能看到。
+     *
+     * 这条同时锁住「异步 flush 不会打乱写入顺序」：最后一行必须最后出现。
+     */
+    @Test
+    public void asyncFlush_stillLandsInFile() throws Exception {
+        Context ctx = ApplicationProvider.getApplicationContext();
+        DiagLog.init(ctx);
+
+        String tag = "async-flush-" + System.nanoTime();
+        for (int i = 0; i < 12; i++) {
+            DiagLog.log(tag + "-" + i);
+        }
+        DiagLog.flushNow();
+
+        String path = DiagLog.logFilePath();
+        assertFalse("没有落盘路径", path.isEmpty());
+        String body = new String(java.nio.file.Files.readAllBytes(
+                java.nio.file.Paths.get(path)), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue("最后一行没落盘", body.contains(tag + "-11"));
+        int last = body.lastIndexOf(tag + "-11");
+        int first = body.lastIndexOf(tag + "-0");
+        assertTrue("写入顺序被打乱", last > first);
+    }
 }

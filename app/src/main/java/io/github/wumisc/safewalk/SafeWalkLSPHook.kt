@@ -362,6 +362,8 @@ class SafeWalkLSPHook : SensorEventListener {
          * 让状态能自愈 —— 一条本地广播，成本可以忽略。
          */
         const val OVERLAY_RESYNC_MS = 60_000L
+        /** 【5.7.24-lx104】屏幕亮灭缓存有效期：用于熄屏降频，不需要实时 */
+        private const val SCREEN_STATE_TTL_MS = 10_000L
         const val NIGHT_START_HOUR = 22  // 夜间开始
         const val NIGHT_END_HOUR = 6      // 夜间结束
 
@@ -1046,6 +1048,8 @@ class SafeWalkLSPHook : SensorEventListener {
         lastSummaryTs = 0L
         lastStatusPingTs = 0L
         lastStatusPingKey = ""
+        screenOnCached = true
+        screenOnQueryAt = 0L
         lastFallbackTryTs = 0L
         lastBatteryWarnTs = 0L
         // 重新挂锚点 / 兜底通道的标记也要放开，否则新一代会被旧标记挡住
@@ -1335,7 +1339,21 @@ class SafeWalkLSPHook : SensorEventListener {
             // 兜底计步意外停了（注册抛异常 / 被系统注销）就补回来。
             // 它是现在的主计步来源，悄悄没了等于整个提醒系统瞎掉，
             // 而表现和「没在走路」完全一样，不查日志根本发现不了。
-            if (!fallbackActive && now - lastFallbackTryTs > 30_000L) {
+            // 【5.7.24-lx104 功耗】App 供数在线时，本进程的加速度计兜底没有任何用途：
+            // recordStep 已经把本地事件整条丢弃，采样出来的每一帧都白算。释放它，
+            // 让「App 前台服务 + SystemUI」这两路满速加速度计回到只有一路。
+            // App 心跳断掉（进程被杀/服务被回收）超过看门狗周期后才重新拉起兜底，
+            // 这时本地计步确实是唯一来源，必须补回来。
+            val appFeedOnline = lastAppStepTotal > 0L &&
+                (SystemClock.elapsedRealtime() - lastAppStepFeedAt
+                    < KeepAlivePolicy.HEARTBEAT_TIMEOUT_MS)
+            if (appFeedOnline && fallbackActive) {
+                stopAccFallback()
+                // 让「供数断掉的那一刻」能立刻恢复兜底，而不是再等 30 秒冷却
+                lastFallbackTryTs = 0L
+                diag("[step] App 供数已在线 → 停止本进程加速度计兜底（省一路满速采样）")
+            }
+            if (!fallbackActive && !appFeedOnline && now - lastFallbackTryTs > 30_000L) {
                 lastFallbackTryTs = now
                 startAccFallback("兜底未运行，自动恢复")
             }
@@ -1848,6 +1866,29 @@ class SafeWalkLSPHook : SensorEventListener {
     }
 
     // ========== 定时轮询：单一入口 ==========
+    /**
+     * 【5.7.24-lx104 功耗】屏幕状态缓存。
+     *
+     * `PowerManager.isInteractive` 是跨进程 IPC，每拍都问一次等于白扔一次 Binder 往返。
+     * 屏幕亮灭是低频事件，10 秒的缓存误差对「降频」这个用途完全够用；
+     * 真正需要实时的显隐判定另有 [maybeAutoStartPreview] 里的现场查询。
+     */
+    private var screenOnCached = true
+    private var screenOnQueryAt = 0L
+
+    private fun screenInteractiveCached(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (screenOnQueryAt != 0L && now - screenOnQueryAt < SCREEN_STATE_TTL_MS) return screenOnCached
+        screenOnQueryAt = now
+        screenOnCached = try {
+            (ctx?.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)
+                ?.isInteractive ?: true
+        } catch (_: Throwable) {
+            true
+        }
+        return screenOnCached
+    }
+
     private val tickRunnable = object : Runnable {
         override fun run() {
             // 【5.7.3 热重载】旧一代被释放后，已排队的那一帧不能再跑：
@@ -1862,19 +1903,35 @@ class SafeWalkLSPHook : SensorEventListener {
                 }
                 // check() 负责步态与提醒；updateOverlay() 只负责悬浮窗。
                 // 之前 tick 里漏掉 check()，导致整套提醒逻辑从未被执行过。
-                check()
-                updateOverlay()
-            } catch (t: Throwable) {
-                diag("tick: $t")
+                // 【5.7.24-lx104】两段各自兜异常：check() 挂了不该连带把悬浮窗
+                // 显隐一起废掉，反之亦然。
+                try {
+                    check()
+                } catch (t: Throwable) {
+                    diag("tick/check: $t")
+                }
+                try {
+                    updateOverlay()
+                } catch (t: Throwable) {
+                    diag("tick/overlay: $t")
+                }
+            } finally {
+                // 【5.7.24-lx104 稳定性】续链放进 finally：旧写法里 postDelayed 位于
+                // catch 之后，一旦 catch 块里的 diag() 也抛（磁盘/环形缓冲异常），
+                // 这一拍就再也不会排下一拍 —— 整个常驻巡检无声停摆，表现是
+                // 「提醒突然全没了、悬浮窗也不动了」，只有重启 SystemUI 才能恢复。
+                val now = System.currentTimeMillis()
+                // 【省电计划】自适应节拍：只在「正在走 / 预览显示中」维持 2 秒响应，
+                // 静置时放慢到 5 秒；熄屏静置再放慢到 10 秒。
+                // 计步是传感器事件驱动，放慢轮询不影响走路检测延迟。
+                // 【5.7】让路保持期间也维持 2 秒：否则收窗后立刻降到 5 秒节拍，
+                // 用户离开相机要等 5 秒才恢复，而相机再打开又要等 5 秒才收。
+                val previewActive = lastSentShow == true || previewUntil > now || lastCamAvoidPkg != null
+                val interval = PowerPolicy.tickIntervalMs(
+                    masterEnabled(), walking, previewActive, screenInteractiveCached()
+                )
+                Handler(Looper.getMainLooper()).postDelayed(this, interval)
             }
-            val now = System.currentTimeMillis()
-            // 【省电计划】自适应节拍：只在「正在走 / 预览显示中」维持 2 秒响应，
-            // 静置时放慢到 5 秒。计步是传感器事件驱动，放慢轮询不影响走路检测延迟。
-            // 【5.7】让路保持期间也维持 2 秒：否则收窗后立刻降到 5 秒节拍，
-            // 用户离开相机要等 5 秒才恢复，而相机再打开又要等 5 秒才收。
-            val previewActive = lastSentShow == true || previewUntil > now || lastCamAvoidPkg != null
-            val interval = PowerPolicy.tickIntervalMs(masterEnabled(), walking, previewActive)
-            Handler(Looper.getMainLooper()).postDelayed(this, interval)
         }
     }
 
@@ -1913,8 +1970,19 @@ class SafeWalkLSPHook : SensorEventListener {
             || torchNotifyManager?.torchIsOn == true
         ) return
 
-        // 前台是相机应用时暂时让位，否则悬浮窗会挡住取景
-        if (cameraInForeground()) {
+        // 前台是相机应用时暂时让位，否则悬浮窗会挡住取景。
+        //
+        // 【5.7.24-lx104 功耗】只有「真的可能用到这个结论」时才去查前台包名：
+        // 小窗正显示、人在走、手动预览期内，或者还欠着一次让路保持（必须查到
+        // 解除条件成立为止）。其余时间（熄屏静置、开着功能但没出门）每拍都
+        // 跑一次 getRunningTasks 反射纯属空转 —— 10 秒一拍 × 整夜，累计是
+        // 数千次 Binder。跳过查询时不动 [cameraInFront]，保留上一拍结论。
+        val needCamProbe = lastSentShow == true
+            || walking
+            || previewUntil > System.currentTimeMillis()
+            || lastCamAvoidPkg != null
+            || torchHoldUntil > System.currentTimeMillis()
+        if (needCamProbe && cameraInForeground()) {
             // 同时作废预览窗口：否则用户开着预览去拍了张照，回来时
             // 预览期还没过，updateOverlay 直接 return，悬浮窗就「再也不回来」了
             previewUntil = 0L

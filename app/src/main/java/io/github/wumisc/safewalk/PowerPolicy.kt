@@ -36,6 +36,19 @@ object PowerPolicy {
     const val IDLE_OFF_MS = 5_000L
 
     /**
+     * 【5.7.24-lx104】熄屏档：屏幕黑着、人也没在走、预览没显示时，10 秒一拍。
+     *
+     * 口袋/床头放一夜是最长的常驻场景（8 小时 = 28800 秒）。原来 5 秒一拍要醒
+     * 5760 次，每次还查一遍配置与前台包名；改成 10 秒只剩 2880 次。
+     *
+     * 安全性：所有提醒判定用的都是 `System.currentTimeMillis()`/`elapsedRealtime()`
+     * 的**绝对时刻差**，不是「tick 累加计数」，放宽节拍只会让判定晚到最多 8 秒，
+     * 不会漏判、不会把 45 分钟累计少算。熄屏时本来也没有悬浮窗要显隐；
+     * 一旦人开始走（传感器事件把 walking 置真），下一拍立刻回到 2 秒档。
+     */
+    const val SCREEN_OFF_MS = 10_000L
+
+    /**
      * 算下一次 tick 的间隔。
      *
      * @param masterOn 总开关
@@ -43,8 +56,26 @@ object PowerPolicy {
      * @param previewActive 路况预览是否正在显示（含手动预览窗口）
      */
     @JvmStatic
-    fun tickIntervalMs(masterOn: Boolean, walking: Boolean, previewActive: Boolean): Long {
+    fun tickIntervalMs(masterOn: Boolean, walking: Boolean, previewActive: Boolean): Long =
+        tickIntervalMs(masterOn, walking, previewActive, true)
+
+    /**
+     * 带屏幕状态的版本（【5.7.24-lx104】）。
+     *
+     * 优先级：总开关关 > 走/预览 > 熄屏 > 亮屏静置。
+     * 走/预览必须压过熄屏：用户熄屏走路时，判停与提醒仍要 2 秒级响应。
+     *
+     * @param screenOn 屏幕是否点亮；拿不到状态时按 true 处理（保守，不降频）
+     */
+    @JvmStatic
+    fun tickIntervalMs(
+        masterOn: Boolean,
+        walking: Boolean,
+        previewActive: Boolean,
+        screenOn: Boolean
+    ): Long {
         if (!masterOn) return IDLE_OFF_MS
-        return if (walking || previewActive) ACTIVE_MS else IDLE_ON_MS
+        if (walking || previewActive) return ACTIVE_MS
+        return if (screenOn) IDLE_ON_MS else SCREEN_OFF_MS
     }
 }
