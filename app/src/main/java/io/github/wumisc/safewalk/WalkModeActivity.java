@@ -153,15 +153,6 @@ public final class WalkModeActivity extends Activity {
         // 不必让用户自己进「编辑控制中心」翻列表找。
         findViewById(R.id.card_add_tile).setOnClickListener(v -> requestAddQsTile());
 
-        // 步态沙盒（测试用）：录制/回放传感器流，离线验证判据
-        findViewById(R.id.card_gait_sandbox).setOnClickListener(v -> {
-            try {
-                startActivity(new android.content.Intent(this, GaitSandboxActivity.class));
-            } catch (Throwable t) {
-                Toast.makeText(this, "打开失败：" + t.getMessage(), Toast.LENGTH_SHORT).show();
-            }
-        });
-
         // 小窗自定义（三级页）：尺寸 / 边距 / 画面文字。参数都在那边，
         // 本页只留入口，避免同一组控件维护两份。
         findViewById(R.id.card_preview_style).setOnClickListener(v -> {

@@ -322,13 +322,6 @@
             android:theme="@style/Theme.Safewalk"
             android:label="行走模式" />
 
-        <!-- 步态沙盒（测试用）：只从行走模式页进入，不对外导出 -->
-        <activity
-            android:name=".GaitSandboxActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Safewalk"
-            android:label="步态沙盒" />
-
         <!-- 预览小窗自定义（行走模式的三级页）：只从行走模式页进入，不对外导出 -->
         <activity
             android:name=".PreviewStyleActivity"

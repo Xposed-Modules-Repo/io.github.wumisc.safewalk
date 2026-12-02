@@ -681,39 +681,5 @@
 
         </LinearLayout>
 
-        <!-- 步态沙盒：录制/回放加速度原始序列，离线验证判据，不用反复下楼走两圈 -->
-        <LinearLayout style="@style/CardStyle">
-
-            <LinearLayout
-                android:id="@+id/card_gait_sandbox"
-                style="@style/RowStyle">
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        style="@style/RowTitle"
-                        android:text="步态沙盒（测试用）" />
-
-                    <TextView
-                        style="@style/RowHint"
-                        android:layout_marginTop="2dp"
-                        android:text="录制真机传感器流并离线重放，改判据后先看结论再走路验证" />
-                </LinearLayout>
-
-                <Button
-                    android:id="@+id/btn_gait_sandbox"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:minWidth="0dp"
-                    android:text="打开"
-                    android:textSize="13sp" />
-            </LinearLayout>
-
-        </LinearLayout>
-
     </LinearLayout>
 </ScrollView>
