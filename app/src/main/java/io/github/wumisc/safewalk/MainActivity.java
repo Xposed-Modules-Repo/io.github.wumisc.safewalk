@@ -128,9 +128,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         // 4.3 起首页不再有「HyperOS 版本适配」UI，这段只为现场排查留证据 —— 用户报
         // 「首页写的是 XX 但我这明明是 YY」时，不用连 logcat 就能对上号。
         HyperOsCompat.logEnvironment();
-        // 【到达提醒】证件 / 到场提示按「到达某类场所」触发：进首页就启动定位监控，
-        // 这样即使行走模式没开（服务未起）也能正常提醒。start 幂等，不会重复注册。
-        PlaceArrivalMonitor.start(getApplicationContext());
+        // 【到达提醒】证件 / 到场提示按「到达某类场所」触发：进首页就按开关同步定位监控，
+        // 这样即使行走模式没开（服务未起）也能正常提醒。两个开关都关时不注册，
+        // 避免用户关掉功能后定位仍在后台跑（5.7.24-lx106）。sync 幂等。
+        PlaceArrivalMonitor.sync(getApplicationContext());
 
         // 界面先建起来，权限再异步申请。
         // 之前缺权限直接 return，用户看到的是一整页空白磁贴，像是「App 坏了」。

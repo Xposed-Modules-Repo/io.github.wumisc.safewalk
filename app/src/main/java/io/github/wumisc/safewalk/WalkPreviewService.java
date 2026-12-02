@@ -837,7 +837,8 @@ public final class WalkPreviewService extends Service {
         // 【到达提醒】证件 / 到场提示不再由「确认步行」触发，改由 App 侧低频定位
         // 判定「到达某类场所」后再发（见 PlaceArrivalMonitor）。
         // 服务是常驻的，挂在这里最稳；start 内部幂等，多入口重复调用无害。
-        PlaceArrivalMonitor.start(getApplicationContext());
+        // 【5.7.24-lx106】两个开关都关时不再注册定位 —— 旧实现无条件常驻。
+        PlaceArrivalMonitor.sync(getApplicationContext());
         // 心跳先于一切：让 SystemUI 里的看门狗知道「本进程活着」，
         // 否则它会在 90 秒后误判失联并再拉一次服务。
         startHeartbeat();
@@ -1070,6 +1071,9 @@ public final class WalkPreviewService extends Service {
         // 【5.6.8】自动/手动切换会改副标题语义（检测中 vs 持续显示中），
         // 而 reportPreviewState 只对「显示状态变化」去重，这里补一次刷新。
         refreshWalkNotification();
+        // 【5.7.24-lx106 功耗】证件/到场两个开关一变就同步定位启停：
+        // 都关掉时立刻释放定位，不必等下次服务重建。
+        PlaceArrivalMonitor.sync(getApplicationContext());
     }
 
     /**

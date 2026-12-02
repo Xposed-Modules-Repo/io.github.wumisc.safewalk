@@ -29,6 +29,7 @@ public class PowerStabilityContractTest {
     private static String hook;
     private static String diagLog;
     private static String powerPolicy;
+    private static String placeMonitor;
 
     @BeforeClass
     public static void load() throws Exception {
@@ -36,6 +37,7 @@ public class PowerStabilityContractTest {
         hook = read(BASE + "SafeWalkLSPHook.kt");
         diagLog = read(BASE + "DiagLog.kt");
         powerPolicy = read(BASE + "PowerPolicy.kt");
+        placeMonitor = read(BASE + "PlaceArrivalMonitor.kt");
     }
 
     private static String read(String rel) throws Exception {
@@ -97,5 +99,21 @@ public class PowerStabilityContractTest {
         assertTrue("节流常量必须存在", service.contains("TORCH_CLOCK_PERSIST_MS"));
         assertTrue("写盘必须被变化判定包住",
                 service.contains("if (manualChanged\n                || (walkChanged && torchNow - lastTorchWalkPersistAt >= TORCH_CLOCK_PERSIST_MS)) {"));
+    }
+
+    /** ⑥ 到场监控：按开关启停 + 反编码缓存 */
+    @Test
+    public void placeMonitor_gatedAndCached() {
+        assertTrue("监控必须提供按开关启停的 sync",
+                placeMonitor.contains("fun sync(ctx: Context)"));
+        assertTrue("两个开关都关时必须能停掉定位",
+                placeMonitor.contains("else if (running)"));
+        assertTrue("服务必须走 sync 而不是无条件 start",
+                service.contains("PlaceArrivalMonitor.sync(getApplicationContext())"));
+        assertFalse("服务里不应再有无条件 start",
+                service.contains("PlaceArrivalMonitor.start(getApplicationContext());"));
+        assertTrue("反编码必须先过缓存判据",
+                placeMonitor.contains("GeocodeCachePolicy.shouldQuery"));
+        assertTrue("地址必须真的被缓存复用", placeMonitor.contains("lastGeoAddr"));
     }
 }

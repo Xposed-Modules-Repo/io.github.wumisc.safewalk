@@ -75,10 +75,60 @@ object PlaceArrivalMonitor {
     /** 上一次采样打日志的时间（节流，避免每分钟刷屏） */
     private var lastSampleLogTs = 0L
 
+    /**
+     * 【5.7.24-lx106 稳定性】启动尝试节流。
+     *
+     * [sync] 会被每次配置下发调用（Hook 的显示指令、开关切换都会走到），
+     * 若定位权限缺失或系统定位没开，旧写法每次都会重跑一遍权限/Provider 探测
+     * 并写一条失败日志 —— 一天下来是一条稳定的噪声。60 秒内只尝试一次。
+     */
+    private var lastStartAttemptElapsed = 0L
+
+    /**
+     * 【5.7.24-lx106 功耗】反编码缓存：上次查询的时刻 / 位置 / 结果。
+     *
+     * 见 [GeocodeCachePolicy]。静止时复用同一份地址，不再每 60 秒发一次
+     * Geocoder 请求；移动超过 300 米或超过 10 分钟才重新查。
+     */
+    private var lastGeoAt = 0L
+    private var lastGeoLat = 0.0
+    private var lastGeoLon = 0.0
+    private var lastGeoAddr: String? = null
+
+    /**
+     * 【5.7.24-lx106 功耗】两个相关开关都关时，整个监控不该启动。
+     *
+     * 旧实现无条件在服务 onCreate 里注册 NETWORK/GPS 定位（60s/150m），
+     * 用户把「证件提醒」「到场提示」全关掉后，定位仍在后台跑一整天。
+     * 现在按开关决定启停，配置一变就同步（[sync]）。
+     */
+    @JvmStatic
+    fun wanted(ctx: Context): Boolean {
+        val p = ctx.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
+        return SafePrefs.getBool(p, SafeWalkPrefKey.enableIdReminder, true) ||
+            SafePrefs.getBool(p, SafeWalkPrefKey.enableSocialTipCard, true)
+    }
+
+    /** 按当前配置同步启停：需要就启动（幂等），不需要就停掉并释放定位 */
+    @JvmStatic
+    fun sync(ctx: Context) {
+        if (wanted(ctx)) {
+            start(ctx)
+        } else if (running) {
+            stop()
+            DiagLog.log("[place] 证件与到场提示均已关闭 → 释放定位，节省后台耗电")
+        }
+    }
+
     @JvmStatic
     @SuppressLint("MissingPermission")   // 上面 hasLocationPermission() 已判定，且整体包在 try/catch 里
     fun start(ctx: Context) {
         if (running) return
+        val elapsed = android.os.SystemClock.elapsedRealtime()
+        if (lastStartAttemptElapsed != 0L &&
+            elapsed - lastStartAttemptElapsed < 60_000L
+        ) return
+        lastStartAttemptElapsed = elapsed
         val c = ctx.applicationContext
 
         if (!hasLocationPermission(c)) {
@@ -142,6 +192,11 @@ object PlaceArrivalMonitor {
         listener = null
         lm = null
         judge.reset()
+        // 缓存一并作废：下次启动的第一个点必须重新确认地址
+        lastGeoAt = 0L
+        lastGeoAddr = null
+        // 重新打开开关时立刻可启动，不必等尝试节流
+        lastStartAttemptElapsed = 0L
         DiagLog.log("[place] 到达提醒已停止")
     }
 
@@ -190,7 +245,27 @@ object PlaceArrivalMonitor {
         worker.execute {
             try {
                 LocationModeEngine.load(c)
-                val addr = LocationModeEngine.addressOf(c, loc)
+                // 【5.7.24-lx106 功耗】同一个地方不重复反编码：
+                // 只有移动 ≥300m 或距上次查询 ≥10 分钟才真正调 Geocoder，
+                // 其余时候直接复用上次地址（失败结果同样复用，避免每分钟重试）。
+                val now = System.currentTimeMillis()
+                val moved = if (lastGeoAt > 0L) {
+                    GeocodeCachePolicy.distanceMeters(
+                        lastGeoLat, lastGeoLon, loc.latitude, loc.longitude
+                    )
+                } else {
+                    Double.MAX_VALUE
+                }
+                val addr = if (GeocodeCachePolicy.shouldQuery(now, lastGeoAt, moved)) {
+                    val fresh = LocationModeEngine.addressOf(c, loc)
+                    lastGeoAt = now
+                    lastGeoLat = loc.latitude
+                    lastGeoLon = loc.longitude
+                    lastGeoAddr = fresh
+                    fresh
+                } else {
+                    lastGeoAddr
+                }
                 val kind = if (addr.isNullOrBlank()) null else LocationModeEngine.suggestFromAddress(addr)
                 evaluate(c, loc, addr, kind)
             } catch (t: Throwable) {
