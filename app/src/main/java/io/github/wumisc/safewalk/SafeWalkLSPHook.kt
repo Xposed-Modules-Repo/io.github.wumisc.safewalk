@@ -1308,16 +1308,15 @@ class SafeWalkLSPHook : SensorEventListener {
             val now = System.currentTimeMillis()
             refreshConfig()
 
-            // 【状态概览 · 60 秒心跳】只在「内容真的变了」时广播。
-            // 旧写法每分钟无条件发一次：App 侧每次都要取安装指纹、写 6 个 SP key，
-            // 一天 1440 次落盘，纯属白耗电与闪存磨损，日志里也刷成一片 [PERM]。
+            // 【状态概览 · 60 秒心跳】必须**每分钟都发**：这条广播不只用来清「重启待办」，
+            // 也是 App 首页判断「注入是否还活着」的唯一时间刻度（HookStatusStore）。
+            // 5.7.24-lx103 曾把它收窄成「指纹变化才发」，结果 App 侧每分钟收不到心跳，
+            // 超过新鲜度阈值就把正常工作的模块标成「注入失联」——用户看到的就是
+            // 「总是显示注入失败」。省电改到 App 侧做（同版本只刷时间戳，不重读安装指纹）。
             if (now - lastStatusPingTs >= 60_000L) {
                 lastStatusPingTs = now
-                val pingKey = "$initTrigger|$anchorsHooked|${hookFrameworkName}|$hookApiVersion"
-                if (pingKey != lastStatusPingKey) {
-                    lastStatusPingKey = pingKey
-                    currentApplication()?.let { notifyModuleReady(it) }
-                }
+                lastStatusPingKey = "$initTrigger|$anchorsHooked|${hookFrameworkName}|$hookApiVersion"
+                currentApplication()?.let { notifyModuleReady(it) }
             }
 
             if (!masterEnabled()) {

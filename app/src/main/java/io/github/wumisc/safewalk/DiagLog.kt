@@ -466,8 +466,8 @@ object DiagLog {
      * 这条守护线程。同一个时刻只允许一拍排队（[flushQueued]），高频日志不会
      * 堆出一串任务；线程只在需要时创建一次，进程退出时守护线程自动消失。
      */
-    private val flushExec: java.util.concurrent.ExecutorService by lazy {
-        java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+    private val flushExec: java.util.concurrent.ScheduledExecutorService by lazy {
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
             Thread(r, "SafeWalk-diag-io").apply { isDaemon = true }
         }
     }
@@ -515,7 +515,7 @@ object DiagLog {
                 val o = ensureOut(f) ?: return
                 o.write(text.toByteArray())
                 pendingLines += 1
-                maybeFlush(o)
+                maybeFlush()
             } catch (t: Throwable) {
                 closeOut()
                 noteWriteFailure(f, t)
@@ -543,7 +543,7 @@ object DiagLog {
                 val o = ensureOut(f) ?: return
                 o.write((line + "\n").toByteArray())
                 pendingLines += 1
-                maybeFlush(o)
+                maybeFlush()
             } catch (t: Throwable) {
                 closeOut()
                 noteWriteFailure(f, t)
@@ -551,35 +551,58 @@ object DiagLog {
         }
     }
 
-    /** 累计 8 条或超过 800ms 落盘一次（真正 flush 交给 IO 线程，调用者不阻塞） */
-    private fun maybeFlush(o: BufferedOutputStream) {
+    /**
+     * 累计 8 条、或超过 800ms 就落盘一次。
+     *
+     * 【5.7.24-lx107 关键修复】必须**定时**把缓冲刷下去，不能只在「下一条日志到来」
+     * 时才判断：App 冷启动后往往只有开头几行（版本头 + 目录 + 权限快照），如果用户
+     * 一分钟内就去点「上报日志」，缓冲里明明有内容，磁盘文件却还是 0 字节 ——
+     * 上报出去的就是「日志文件是空的」。现在写入后按剩余时间 schedule 一次兜底
+     * flush，最多 800ms 后一定落盘；有更多日志时也只是合并，不会多刷。
+     * 真正 flush 交给 IO 线程，调用者（传感器回调/主线程）不阻塞。
+     */
+    private fun maybeFlush() {
         val now = SystemClock.uptimeMillis()
-        if (pendingLines < 8 && now - lastFlushMs < 800L) return
+        val due = pendingLines >= 8 || now - lastFlushMs >= 800L
+        enqueueFlush(if (due) 0L else (800L - (now - lastFlushMs)).coerceAtLeast(1L))
+    }
+
+    /** 把 flush 任务投给 IO 线程；[delayMs]=0 立即执行，否则定时兜底 */
+    private fun enqueueFlush(delayMs: Long) {
         // 已有一拍在排队：把这次并进去，避免任务堆积
         if (!flushQueued.compareAndSet(false, true)) return
-        lastFlushMs = now
-        try {
-            flushExec.execute {
-                try {
-                    synchronized(ringLock) {
-                        try {
-                            out?.flush()
-                        } catch (_: Throwable) {
-                        }
-                        pendingLines = 0
+        val task = Runnable {
+            try {
+                synchronized(ringLock) {
+                    try {
+                        out?.flush()
+                    } catch (_: Throwable) {
                     }
-                } finally {
-                    flushQueued.set(false)
+                    pendingLines = 0
+                    lastFlushMs = SystemClock.uptimeMillis()
                 }
+            } finally {
+                flushQueued.set(false)
+            }
+        }
+        try {
+            if (delayMs <= 0L) {
+                flushExec.execute(task)
+            } else {
+                flushExec.schedule(
+                    task, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS
+                )
             }
         } catch (_: Throwable) {
             // 线程池拒绝（进程收尾）时退回同步写，宁可慢一次也不能丢数据
             flushQueued.set(false)
             try {
-                o.flush()
+                synchronized(ringLock) {
+                    out?.flush()
+                    pendingLines = 0
+                }
             } catch (_: Throwable) {
             }
-            pendingLines = 0
         }
     }
 
@@ -617,16 +640,37 @@ object DiagLog {
      */
     @JvmStatic
     fun tail(maxLines: Int): String {
-        val f = logFile ?: return "日志未落盘（${lastError ?: "尚未初始化"}）"
+        // 【5.7.24-lx107】先强制落盘：上报可能在 App 冷启动后一分钟内发生，
+        // 此时缓冲里的开头几行还没到定时 flush，直接读文件会得到「空的」。
+        flushNow()
+        val f = logFile ?: return ringTail(maxLines)
         return try {
-            if (!f.exists()) return "日志文件还不存在：${f.absolutePath}"
+            if (!f.exists()) return ringTail(maxLines)
             val all = f.readLines()
             val from = (all.size - maxLines).coerceAtLeast(0)
             val body = all.subList(from, all.size).joinToString("\n")
-            if (body.isBlank()) "日志文件是空的：${f.absolutePath}" else body
+            if (body.isBlank()) ringTail(maxLines) else body
         } catch (t: Throwable) {
             "读取失败：${t.message}（${f.absolutePath}）"
         }
+    }
+
+    /**
+     * 文件为空/不存在时的兜底：返回本进程环形缓冲里最近的日志。
+     *
+     * 上报通道要的是「现场」，文件 I/O 恰好失败（分区存储、写流未建立）时，
+     * 内存里的内容仍然有诊断价值 —— 旧实现直接交回「日志文件是空的」，
+     * 等于把唯一线索扔掉。
+     */
+    private fun ringTail(maxLines: Int): String {
+        val lines = synchronized(ringLock) { ring.toList() }
+        if (lines.isEmpty()) {
+            return "日志文件是空的，且内存缓冲暂无内容：${logFile?.absolutePath ?: "未落盘"}"
+        }
+        val from = (lines.size - maxLines).coerceAtLeast(0)
+        val head = "（文件为空/不可读，以下为内存缓冲最近 ${lines.size - from} 条；" +
+            "路径 ${logFile?.absolutePath ?: "未落盘"}）\n"
+        return head + lines.subList(from, lines.size).joinToString("\n")
     }
 
     /**

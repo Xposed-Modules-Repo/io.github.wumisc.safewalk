@@ -80,7 +80,7 @@ public class DiagLogTest {
     }
 
     /**
-     * 【5.7.24-lx104】flush 挪到独立 IO 线程后，数据不能丢：
+     * 【5.7.24-lx106】flush 挪到独立 IO 线程后，数据不能丢：
      * 写一批日志 → flushNow → 文件里必须真的能看到。
      *
      * 这条同时锁住「异步 flush 不会打乱写入顺序」：最后一行必须最后出现。
@@ -104,5 +104,21 @@ public class DiagLogTest {
         int last = body.lastIndexOf(tag + "-11");
         int first = body.lastIndexOf(tag + "-0");
         assertTrue("写入顺序被打乱", last > first);
+    }
+
+    /**
+     * 【5.7.24-lx107 回归】「日志文件是空的」：冷启动只写了一行就上报，
+     * 旧实现读文件时缓冲还没 flush。tail() 必须先落盘再读。
+     */
+    @Test
+    public void tail_flushesBufferedLineBeforeReading() {
+        Context ctx = ApplicationProvider.getApplicationContext();
+        DiagLog.init(ctx);
+
+        String marker = "tail-flush-" + System.nanoTime();
+        DiagLog.log(marker);
+
+        String tail = DiagLog.tail(50);
+        assertTrue("tail 读不到刚写的一行（缓冲没落盘）: " + tail, tail.contains(marker));
     }
 }

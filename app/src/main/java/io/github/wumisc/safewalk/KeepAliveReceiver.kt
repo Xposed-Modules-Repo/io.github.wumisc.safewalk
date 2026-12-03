@@ -35,6 +35,17 @@ import android.content.Intent
  */
 class KeepAliveReceiver : BroadcastReceiver() {
 
+    companion object {
+        /**
+         * 【5.7.24-lx107】本进程内已经完整处理过的「运行版本+来源」。
+         *
+         * 放在 companion 而不是实例字段：静态接收器的实例可能被系统重建，
+         * 实例字段清零后又会重做一遍安装指纹，等于没省。
+         */
+        @Volatile
+        private var lastHeavyReadyKey = ""
+    }
+
     override fun onReceive(ctx: Context, intent: Intent?) {
         val action = intent?.action ?: return
 
@@ -52,8 +63,16 @@ class KeepAliveReceiver : BroadcastReceiver() {
             val runningName = intent.getStringExtra(
                 RestartReminderPolicy.EXTRA_MODULE_VERSION_NAME
             ) ?: ""
-            markModuleReady(ctx.applicationContext, runningCode, runningName,
-                intent.getStringExtra(RestartReminderPolicy.EXTRA_MODULE_INIT_SOURCE))
+            val source = intent.getStringExtra(RestartReminderPolicy.EXTRA_MODULE_INIT_SOURCE)
+            // 【5.7.24-lx107 省电】这条广播每分钟一次，但只有「本进程第一次见到这个
+            // 运行版本」才需要读安装指纹、写 7 个 SP key 清重启待办。同版本后续心跳
+            // 只刷新时间戳，避免一天 1440 次 PackageManager + 文件 stat + 多键落盘。
+            val readyKey = "$runningCode|$runningName|${source ?: ""}"
+            if (lastHeavyReadyKey != readyKey) {
+                if (markModuleReady(ctx.applicationContext, runningCode, runningName, source)) {
+                    lastHeavyReadyKey = readyKey
+                }
+            }
             // 【状态概览】心跳：60 秒一次，App 首页的「注入状态」靠这条时间戳判新鲜度
             HookStatusStore.record(
                 ctx.applicationContext,
@@ -153,13 +172,13 @@ class KeepAliveReceiver : BroadcastReceiver() {
         runningCode: Int,
         runningName: String,
         source: String?
-    ) {
+    ): Boolean {
         try {
             val installed = BuildConfig.VERSION_CODE
             if (runningCode <= 0 || runningCode != installed) {
                 DiagLog.log("[PERM] 收到模块就绪广播但版本不匹配：运行=$runningCode 安装=$installed，"
                     + "不做「已热重载」标记")
-                return
+                return false
             }
             val stamp = InstallFingerprint.stamp(appCtx)
             val size = InstallFingerprint.apkSize(appCtx)
@@ -178,11 +197,13 @@ class KeepAliveReceiver : BroadcastReceiver() {
                 .apply()
             DiagLog.log("[PERM] 模块已就绪：运行=$runningName($runningCode) "
                 + "触发源=${source ?: "unknown"} → 已清除重启待办，无需重启系统界面")
+            return true
         } catch (t: Throwable) {
             try {
                 DiagLog.log("[PERM] 模块就绪标记落盘失败: $t")
             } catch (_: Throwable) {
             }
+            return false
         }
     }
 }
