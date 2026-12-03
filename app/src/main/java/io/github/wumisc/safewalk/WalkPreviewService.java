@@ -333,6 +333,7 @@ public final class WalkPreviewService extends Service {
           // 现在异常只丢这一拍，下一拍照常排上。
           try {
             long now = System.currentTimeMillis();
+            lastGaitTickAt = SystemClock.elapsedRealtime();
             long stopMs = Math.max(MIN_STOP_SEC, Math.min(30,
                     SafePrefs.getInt(sp, SafeWalkPrefKey.gaitStopSec, DEFAULT_STOP_SEC))) * 1000L;
             // 会话基线：服务被保活复活 / START_STICKY 重建时，上一会话残留的
@@ -416,6 +417,15 @@ public final class WalkPreviewService extends Service {
                 DiagLog.logThrottled("night.solo", "err", "[night-solo] 评估异常: " + t.getMessage());
             }
             updateStepBadge(now);
+
+            // 【5.8.0 功耗】熄屏 + 完全静置 2 分钟 → 卸掉加速度计，硬件计步器守夜
+            try {
+                maybeSuspendGaitAcc();
+                if (gaitAccResumePending) resumeGaitAcc("重试注册");
+            } catch (Throwable t) {
+                DiagLog.logThrottled("gait.suspend", "err",
+                        "[walk] 暂停加速度计判定异常: " + t.getMessage(), 5_000L, 60_000L);
+            }
           } catch (Throwable t) {
             DiagLog.logThrottled("gait.tick", "err",
                     "[walk] 巡检异常（已丢这一拍，下一拍继续）: " + t.getMessage(), 2_000L, 30_000L);
@@ -430,6 +440,9 @@ public final class WalkPreviewService extends Service {
 
     /** 静止且未显示：3 秒一次就够，省掉 2/3 的唤醒 */
     private static final long GAIT_TICK_IDLE_MS = 3000L;
+
+    /** 【5.8.0】加速度计已暂停（熄屏静置）：30 秒一拍，只维持时间戳判据。 */
+    private static final long GAIT_TICK_SUSPENDED_MS = 30_000L;
 
     /**
      * 【5.7.24-lx104】熄屏 + 静止 + 未显示：8 秒一次。
@@ -458,6 +471,10 @@ public final class WalkPreviewService extends Service {
     private long nextGaitIntervalMs() {
         boolean active = gaitWalking || overlay.getShowing();
         if (active) return GAIT_TICK_ACTIVE_MS;
+        // 【5.8.0 功耗】加速度计都停了，巡检也没必要 8 秒一拍：这段时间所有
+        // 判据都是绝对时间戳（久走/夜间累计在 gaitWalking=false 时本来就不累计），
+        // 30 秒一拍只影响「静置判定晚到几秒」，不影响任何分钟级结论。
+        if (gaitAccSuspended) return GAIT_TICK_SUSPENDED_MS;
         return screenInteractive ? GAIT_TICK_IDLE_MS : GAIT_TICK_SCREEN_OFF_MS;
     }
     /**
@@ -518,6 +535,22 @@ public final class WalkPreviewService extends Service {
      * 取不到时按亮屏处理（宁可漏拦低头提醒，也不误拦）。
      */
     private boolean screenInteractive = true;
+
+    /**
+     * 【5.8.0 功耗】熄屏静置后暂停步态加速度计，只留硬件计步器守夜。
+     *
+     * 这是本服务最大的一笔常驻耗电：16Hz 采集整夜不停，而这段时间不可能走路。
+     * 暂停/恢复的判定在 [GaitAccSuspendPolicy]（纯逻辑、有单测），这里只做
+     * 注册/反注册与日志。任何一条唤醒证据（步子 / 亮屏 / 新会话）都立即恢复。
+     */
+    private boolean gaitAccSuspended = false;
+    /** 恢复时注册失败：留下待重试标记，巡检下一拍再试，不把采样永久丢掉 */
+    private boolean gaitAccResumePending = false;
+    private long gaitAccSuspendAt = 0L;
+
+    /** 【5.8.0 稳定性】巡检链外部看门狗：独立线程只读时间戳，主线程只负责重挂。 */
+    private java.util.concurrent.ScheduledExecutorService tickWatchdog;
+    private volatile long lastGaitTickAt = 0L;
 
     /** Hook 端指挥广播（SystemUI → App，跨进程必须 EXPORTED + 令牌） */
     public static final String ACTION_HOOK_SHOW = "io.github.wumisc.safewalk.REAR_CAM_HOOK_SHOW";
@@ -858,7 +891,9 @@ public final class WalkPreviewService extends Service {
         // 上一会话残留的步时间戳，避免复活后立刻判「静置超时」收起预览。
         sessionStartTs = System.currentTimeMillis();
         // 静置巡检常驻（每秒一次，仅自动模式且有步时才有动作）
+        lastGaitTickAt = SystemClock.elapsedRealtime();
         gaitHandler.postDelayed(gaitTick, 1000L);
+        startTickWatchdog();
         overlay = new RearCameraOverlay(this,
                 reason -> {
                     // 锁屏/灭屏期间的失败一律静默：多半是系统暂时禁用相机，
@@ -957,6 +992,9 @@ public final class WalkPreviewService extends Service {
                     reportPreviewState();
                 } else {
                     screenInteractive = true;
+                    // 【5.8.0 功耗】熄屏期间暂停的加速度计在亮屏时必须立刻装回来，
+                    // 否则用户解锁后第一次走路要等硬件计步器回调才恢复采样。
+                    resumeGaitAcc("亮屏/解锁");
                     // ACTION_SCREEN_ON 时可能仍锁屏，isScreenUsable() 会挡住；
                     // ACTION_USER_PRESENT（真正解锁）才放行。
                     evaluateShow();
@@ -1551,7 +1589,10 @@ public final class WalkPreviewService extends Service {
 
     /** 启动应用进程内的加速度计步态监听（自动模式用）。 */
     private void startGait() {
-        if (gaitListener != null) return; // 已在监听
+        // 【5.8.0】suspended 时 gaitListener 还留着引用（复用它重新注册），
+        // 不能像旧写法那样直接 return。
+        if (gaitListener != null && !gaitAccSuspended) return; // 已在监听
+        gaitAccSuspended = false;
         if (sm == null) return;
         accSensor = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         if (accSensor == null) {
@@ -2105,7 +2146,13 @@ public final class WalkPreviewService extends Service {
         } else if (delta > 0L) {
             stepAccelToday += delta;
         }
-        if (delta > 0L) lastMotionStepTs = now;
+        if (delta > 0L) {
+            lastMotionStepTs = now;
+            // 【5.8.0 功耗】硬件计步器是暂停期间的唯一唤醒源：检测到步子就把
+            // 加速度计装回来，后面的 8 步确认照常走。
+            // post 到主线程：重启监听/复位采集器都只允许在巡检同一线程上做。
+            main.post(() -> resumeGaitAcc("检测到步子"));
+        }
         recomputeTodaySteps();
         if (now - lastStepFlushTs > STEP_STATE_FLUSH_MS) flushStepState();
     }
@@ -2819,8 +2866,99 @@ public final class WalkPreviewService extends Service {
         return m;
     }
 
+    // ========== 【5.8.0】功耗：熄屏静置暂停加速度计 / 稳定性：巡检看门狗 ==========
+
+    /** 判定并执行暂停；条件全部在 [GaitAccSuspendPolicy] 里，幂等。 */
+    private void maybeSuspendGaitAcc() {
+        if (sm == null || accSensor == null || gaitListener == null) return;
+        boolean should = GaitAccSuspendPolicy.shouldSuspend(
+                gaitAccSuspended,
+                gaitListener != null,
+                stepDetectorRegistered,
+                screenInteractive,
+                gaitWalking,
+                overlay != null && overlay.getShowing(),
+                lastStepCallbackTs,
+                SystemClock.elapsedRealtime());
+        if (!should) return;
+        try {
+            sm.unregisterListener(gaitListener);
+        } catch (Throwable t) {
+            DiagLog.log("[walk] 暂停加速度计失败，保持原状: " + t.getMessage());
+            return;
+        }
+        gaitAccSuspended = true;
+        gaitAccSuspendAt = SystemClock.elapsedRealtime();
+        DiagLog.log("[walk] 熄屏静置 " + (GaitAccSuspendPolicy.IDLE_BEFORE_SUSPEND_MS / 1000)
+                + "s → 暂停步态加速度计（硬件计步器守夜，检测到步子立即恢复）");
+    }
+
+    /** 任何唤醒证据都调用这里；未暂停时是零开销的早退。 */
+    private void resumeGaitAcc(String why) {
+        if (!gaitAccSuspended) return;
+        gaitAccSuspended = false;
+        gaitAccResumePending = false;
+        if (sm == null || accSensor == null || gaitListener == null) return;
+        try {
+            // 静置期间 GaitDetector 的窗口/姿态都过期了，重新起跑更干净
+            gait.reset();
+            gait.setConfirmSteps(Math.max(8, Math.min(10,
+                    SafePrefs.getInt(sp, SafeWalkPrefKey.gaitConfirmSteps, 8))));
+            sm.registerListener(gaitListener, accSensor, SensorManager.SENSOR_DELAY_UI);
+            DiagLog.log("[walk] 恢复步态加速度计｜" + why
+                    + "｜暂停时长 " + ((SystemClock.elapsedRealtime() - gaitAccSuspendAt) / 1000) + "s");
+            // 立刻回到 1 秒节拍，别让用户走起来还要再等 30 秒才判走
+            gaitHandler.removeCallbacks(gaitTick);
+            gaitHandler.post(gaitTick);
+        } catch (Throwable t) {
+            // 注册失败不能把采样永久丢掉：置回 suspended 并留下重试标记，
+            // 巡检下一拍会再试一次（30 秒节拍下最多晚 30 秒，不影响判走）
+            gaitAccSuspended = true;
+            gaitAccResumePending = true;
+            DiagLog.log("[walk] 恢复加速度计失败（下一拍重试）: " + t.getMessage());
+        }
+    }
+
+    /**
+     * 【5.8.0 稳定性】看门狗：独立线程只读 [lastGaitTickAt]，主线程只负责重挂。
+     *
+     * 用独立线程是为了在主线程被长任务卡住时还能留下证据；重挂动作仍 post 回
+     * 主线程，绝不在看门狗线程里碰 Handler / 传感器。
+     */
+    private void startTickWatchdog() {
+        try {
+            tickWatchdog = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "SafeWalk-tick-watch");
+                t.setDaemon(true);
+                return t;
+            });
+            tickWatchdog.scheduleWithFixedDelay(() -> {
+                try {
+                    long now = SystemClock.elapsedRealtime();
+                    if (!TickWatchdogPolicy.shouldRearm(lastGaitTickAt, now)) return;
+                    DiagLog.log("[watch] 巡检链已停摆 "
+                            + ((now - lastGaitTickAt) / 1000) + "s → 重新挂载");
+                    // 先更新预期时间，避免重挂排队期间每 60s 重复打日志
+                    lastGaitTickAt = now;
+                    main.post(() -> {
+                        gaitHandler.removeCallbacks(gaitTick);
+                        gaitHandler.post(gaitTick);
+                    });
+                } catch (Throwable ignored) {
+                }
+            }, TickWatchdogPolicy.CHECK_INTERVAL_MS, TickWatchdogPolicy.CHECK_INTERVAL_MS,
+                    java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (Throwable t) {
+            DiagLog.log("[watch] 看门狗启动失败（不影响主流程）: " + t.getMessage());
+        }
+    }
+
     @Override
     public void onDestroy() {
+        if (tickWatchdog != null) {
+            try { tickWatchdog.shutdownNow(); } catch (Throwable ignored) {}
+            tickWatchdog = null;
+        }
         if (hookCmdReceiver != null) {
             try { unregisterReceiver(hookCmdReceiver); } catch (Throwable ignored) {}
             hookCmdReceiver = null;
