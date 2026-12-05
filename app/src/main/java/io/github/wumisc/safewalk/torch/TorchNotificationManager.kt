@@ -130,6 +130,7 @@ class TorchNotificationManager(private val context: Context) {
             .setCategory(Notification.CATEGORY_REMINDER)
             .setAutoCancel(true)
             .setContentIntent(openAppPi)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)   // 【5.8.2】不上锁屏
             .setTimeoutAfter(60 * 1000L)
 
         if (torchIsOn) {

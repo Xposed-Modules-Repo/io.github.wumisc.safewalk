@@ -2102,14 +2102,38 @@ public final class WalkPreviewService extends Service {
     }
 
     /** 把「当天基线 + 加速度累计」落盘（节流由调用方控制） */
+    /** 【5.8.2 功耗】上次真正落盘的三元组：值没变就不写，整夜空转 0 次 IO */
+    private String lastFlushedDayKey = null;
+    private long lastFlushedBase = Long.MIN_VALUE;
+    private long lastFlushedAccel = Long.MIN_VALUE;
+
+    /**
+     * 【5.8.2 功耗】三元组没变就不写盘。
+     *
+     * 原实现每 30 秒无条件 apply() 一次（熄屏静置照写），整夜 8 小时是 960 次
+     * SharedPreferences 提交。步数没动时写进去的值和上次完全一样，纯白耗。
+     */
+    private boolean stepStateUnchanged() {
+        return java.util.Objects.equals(lastFlushedDayKey, stepDayKey)
+                && lastFlushedBase == stepBaseTotal
+                && lastFlushedAccel == stepAccelToday;
+    }
+
     private void flushStepState() {
         if (sp == null) return;
+        if (stepStateUnchanged()) {
+            lastStepFlushTs = System.currentTimeMillis();
+            return;
+        }
         try {
             sp.edit()
                     .putString(SP_KEY_STEP_DAY, stepDayKey)
                     .putLong(SP_KEY_STEP_BASE, stepBaseTotal)
                     .putLong(SP_KEY_STEP_ACCEL, stepAccelToday)
                     .apply();
+            lastFlushedDayKey = stepDayKey;
+            lastFlushedBase = stepBaseTotal;
+            lastFlushedAccel = stepAccelToday;
             lastStepFlushTs = System.currentTimeMillis();
         } catch (Throwable t) {
             DiagLog.logThrottled("step.state", "save", "[step] 今日步数落盘失败: " + t.getMessage(),
@@ -2470,6 +2494,16 @@ public final class WalkPreviewService extends Service {
 
     /** 【通知防误拦】常驻通知存在性校验的最小间隔与上次校验时刻（uptimeMillis） */
     private static final long NOTIF_GUARD_INTERVAL_MS = 60_000L;
+
+    /**
+     * 【5.8.2 功耗】熄屏后的通知守护间隔。
+     *
+     * 守护的唯一目的是「通知被第三方拦截器撤掉后补一条」。熄屏时通知栏根本看不见，
+     * 补发没有任何意义，而 getActiveNotifications() 是一次跨进程调用：整夜 8 小时
+     * 按 60 秒算是 480 次，放宽到 5 分钟只剩 96 次。亮屏回来的第一次心跳立刻恢复 60 秒档，
+     * 用户能看见的那段时间保护强度不变。
+     */
+    private static final long NOTIF_GUARD_SCREEN_OFF_MS = 300_000L;
     private long lastNotifGuardMs = 0L;
 
     /**
@@ -2493,6 +2527,7 @@ public final class WalkPreviewService extends Service {
                     .setContentIntent(openPi)
                     .setCategory(Notification.CATEGORY_SERVICE)
                     .setOngoing(true)
+                    .setVisibility(Notification.VISIBILITY_SECRET)
                     .build();
             nmBase().notify(NOTIF_ID, n);
         } catch (Throwable ignored) {
@@ -2528,7 +2563,8 @@ public final class WalkPreviewService extends Service {
      */
     private void guardWalkNotification(long nowRealtime) {
         if (!foregroundEstablished) return;
-        if (nowRealtime - lastNotifGuardMs < NOTIF_GUARD_INTERVAL_MS) return;
+        long guardInterval = screenInteractive ? NOTIF_GUARD_INTERVAL_MS : NOTIF_GUARD_SCREEN_OFF_MS;
+        if (nowRealtime - lastNotifGuardMs < guardInterval) return;
         lastNotifGuardMs = nowRealtime;
         try {
             boolean present = false;
@@ -2694,6 +2730,8 @@ public final class WalkPreviewService extends Service {
                 CHANNEL_WALK, "行走模式", NotificationManager.IMPORTANCE_LOW);
         ch.setDescription("行走模式开启期间保持后台运行；关闭本渠道会导致常驻通知不显示");
         ch.setShowBadge(false);
+        // 【5.8.2 锁屏优化】常驻通知不上锁屏：熄屏时通知栏看不见它，服务照样在前台。
+        ch.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
         nmBase().createNotificationChannel(ch);
 
         // 【通知消失 ≠ 服务停止】用户（或 ROM 的清理）把渠道设成 IMPORTANCE_NONE 时，
@@ -2728,6 +2766,8 @@ public final class WalkPreviewService extends Service {
                 // 通知带 SERVICE + ongoing 会被其规则跳过，不再被当成营销通知撤掉。
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .setOngoing(true)
+                // 【5.8.2 锁屏优化】锁屏不显示（渠道 + 单条双保险）
+                .setVisibility(Notification.VISIBILITY_SECRET)
                 .build();
 
         final String osTag = fgsOsTag();

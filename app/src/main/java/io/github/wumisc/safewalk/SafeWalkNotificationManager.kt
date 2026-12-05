@@ -96,7 +96,9 @@ class SafeWalkNotificationManager(private val ctx: Context) {
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 200, 100, 200)
                 setSound(android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION), null)
-                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                // 【5.8.2 锁屏优化】出行提醒不再在锁屏上露出来：用户原话「看着很头疼」。
+                // 锁屏只该有时间和真正的紧急事，这类日常提醒解完锁照样能看到。
+                lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
             }
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(ch)
@@ -113,7 +115,7 @@ class SafeWalkNotificationManager(private val ctx: Context) {
                             android.media.RingtoneManager.TYPE_NOTIFICATION
                         ), null
                     )
-                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
                 }
             )
 
@@ -125,7 +127,7 @@ class SafeWalkNotificationManager(private val ctx: Context) {
                     description = "小窗点亮闪光灯时的状态展示，可一键关灯"
                     setSound(null, null)
                     enableVibration(false)
-                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
                 }
             )
         }
@@ -170,6 +172,8 @@ class SafeWalkNotificationManager(private val ctx: Context) {
             .setContentTitle(title)
             .setContentText(msg)
             .setStyle(NotificationCompat.BigTextStyle().bigText(msg))
+            // 【5.8.2】渠道之外再锁一层：个别 ROM 只认通知对象的 visibility。
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setPriority(NotificationCompat.PRIORITY_HIGH)  // 超级岛
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)

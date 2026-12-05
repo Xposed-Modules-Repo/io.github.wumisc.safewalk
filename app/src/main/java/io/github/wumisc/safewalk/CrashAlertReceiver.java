@@ -173,6 +173,13 @@ public class CrashAlertReceiver extends BroadcastReceiver {
         }
     }
 
+    /**
+     * 车祸预警渠道。
+     *
+     * 【5.8.2】这里刻意**不**设 VISIBILITY_SECRET：其余所有日常提醒都已改成锁屏不显示，
+     * 唯独急救卡必须在锁屏上弹得出来（人可能正攥着手机摔倒/被撞），
+     * 隐藏它就等于把最该看见的那条通知藏掉了。
+     */
     private void createChannel(NotificationManager nm, String id, String name, String desc) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
             NotificationChannel ch = new NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH);

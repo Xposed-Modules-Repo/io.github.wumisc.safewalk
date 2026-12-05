@@ -18,7 +18,8 @@ fun createTorchNotifyChannel(context: Context) {
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 200, 100, 200)
             setSound(android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION), null)
-            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            // 【5.8.2 锁屏优化】夜间手电提示同样不上锁屏
+            lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
         }
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(channel)
