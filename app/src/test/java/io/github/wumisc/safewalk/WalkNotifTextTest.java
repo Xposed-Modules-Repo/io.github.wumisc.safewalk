@@ -57,6 +57,29 @@ public class WalkNotifTextTest {
         assertFalse(WalkNotifText.SHOWING.equals(WalkNotifText.MANUAL_ALWAYS));
     }
 
+    /**
+     * 【5.8.1】文案不得再含营销拦截器的触发词。
+     *
+     * 用户装了「内容级拦截」类模块，其默认规则里有 `点击查看` 这个泛词，
+     * 于是「身后路况显示中 · 点击查看」被整条当成广告撤掉，常驻通知反复消失。
+     * 这里锁住：三态文案都不带「点击查看」，显示/常显两态也不再拖「· 」尾巴。
+     */
+    @Test
+    public void notificationCopyAvoidsAdTriggerWords() {
+        String[] states = {
+                WalkNotifText.SHOWING,
+                WalkNotifText.AUTO_WAITING,
+                WalkNotifText.MANUAL_ALWAYS
+        };
+        for (String text : states) {
+            assertFalse("不得含泛营销词「点击查看」: " + text, text.contains("点击查看"));
+            assertFalse("不得含泛营销词「立即领取」: " + text, text.contains("立即领取"));
+            assertFalse("不得含泛营销词「限时」: " + text, text.contains("限时"));
+        }
+        assertFalse("显示态不该拖「· 」尾巴", WalkNotifText.SHOWING.endsWith("·"));
+        assertFalse("常显态不该拖「· 」尾巴", WalkNotifText.MANUAL_ALWAYS.endsWith("·"));
+    }
+
     // ==================== 服务侧接线契约 ====================
 
     @Test

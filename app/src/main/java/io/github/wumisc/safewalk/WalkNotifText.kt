@@ -23,9 +23,14 @@ package io.github.wumisc.safewalk
  */
 object WalkNotifText {
 
-    const val SHOWING = "身后路况显示中 · 点击查看"
+    /**
+     * 【5.8.1】不再带「· 点击查看」：这类泛词会被「内容级拦截」类模块的营销正则
+     * （`.*(…|点击查看|…).*`）当成广告文案，把前台服务通知整条撤掉。通知本身可点，
+     * 靠点击行为即可，不需要在文案里再喊一遍。
+     */
+    const val SHOWING = "身后路况显示中"
     const val AUTO_WAITING = "步态检测运行中 · 走起来自动显示"
-    const val MANUAL_ALWAYS = "身后路况持续显示中 · 点击查看"
+    const val MANUAL_ALWAYS = "身后路况持续显示中"
 
     /**
      * @param showing 小窗当前是否真的挂在屏幕上
