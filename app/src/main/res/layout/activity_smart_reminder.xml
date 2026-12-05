@@ -549,6 +549,36 @@
                     android:layout_height="wrap_content" />
             </LinearLayout>
 
+            <View style="@style/RowDivider" />
+
+            <!-- 【5.8.3】超级岛开关：默认关。岛位很贵，状态类通知一挂就是一整天，
+                 用户原话「没事儿就搁那嘎达显示个超级岛，看着就烦」。 -->
+            <LinearLayout
+                android:id="@+id/card_super_island"
+                style="@style/RowStyle">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/RowTitle"
+                        android:text="超级岛提醒" />
+
+                    <TextView
+                        style="@style/RowHint"
+                        android:layout_marginTop="2dp"
+                        android:text="提醒挂到 HyperOS 顶部胶囊。默认关，岛上一片安静；打开后只有真正需要你看的提醒才上岛" />
+                </LinearLayout>
+
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/sw_super_island"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
         </LinearLayout>
 
         <TextView

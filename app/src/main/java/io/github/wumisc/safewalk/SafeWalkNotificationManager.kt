@@ -190,12 +190,15 @@ class SafeWalkNotificationManager(private val ctx: Context) {
             // 因此不能因为检测到模块就把它去掉——那等于砍掉唯一可用的原生上岛路径。
             // 之前「一条都没上岛」的根因是通知归属包名错了（见 Hook 侧 notifyApp），
             // 不是参数问题。
-            .addExtras(
-                Bundle().apply {
-                    putString("miui.focus.param", FocusNotifyParam.json(title, msg, islandTag(title)))
-                }
-            )
-            .also {
+            // 【5.8.3】焦点参数只在用户打开「超级岛提醒」时才写。默认关，
+            // 岛上一片安静；提醒本身照旧（HIGH + heads-up），只是不占胶囊位。
+            .also { b ->
+                if (!islandEnabled()) return@also
+                b.addExtras(
+                    Bundle().apply {
+                        putString("miui.focus.param", FocusNotifyParam.json(title, msg, islandTag(title)))
+                    }
+                )
                 // 上岛路径诊断：区分「原生焦点参数生效」与「靠增强模块转发」，
                 // 排查「为什么没上岛」时一眼能看出走的哪条路。节流避免刷屏。
                 DiagLog.logThrottled(
@@ -205,6 +208,22 @@ class SafeWalkNotificationManager(private val ctx: Context) {
                     5_000L, 120_000L
                 )
             }
+    }
+
+    /**
+     * 是否允许上超级岛（5.8.3，默认关）。
+     *
+     * 关了之后本类**一条** `miui.focus.param` 都不写：没有焦点参数，系统就不会
+     * 把胶囊挂到顶部（「超级岛增强」模块也只能转发有参数的）。提醒本身不受影响，
+     * 仍是 HIGH 通知、仍会 heads-up 弹出。
+     */
+    private fun islandEnabled(): Boolean = try {
+        SafePrefs.getBool(
+            ctx.getSharedPreferences("safewalk_xsp", Context.MODE_PRIVATE),
+            SafeWalkPrefKey.enableSuperIsland, false
+        )
+    } catch (t: Throwable) {
+        false
     }
 
     /** 岛摘要态短标签（≤4 字）：按标题关键词归类，调用方无需逐个传参。 */
@@ -236,6 +255,12 @@ class SafeWalkNotificationManager(private val ctx: Context) {
         focusJson: String,
         focusActions: Bundle
     ) {
+        // 【5.8.3】关掉超级岛时走普通 notify：焦点 JSON / 岛内按钮一概不挂，
+        // 通知仍带 actions（通知栏按钮照常可用），只是不上胶囊。
+        if (!islandEnabled()) {
+            notify(id, b)
+            return
+        }
         val n = b.build()
         // 焦点参数与岛内按钮照常挂：超级岛增强模块的「破解焦点白名单」一开，
         // 系统就认这条参数了，去掉反而上不了岛。模块若选择拦截标准通知，

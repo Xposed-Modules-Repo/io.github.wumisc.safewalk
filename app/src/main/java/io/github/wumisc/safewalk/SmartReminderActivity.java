@@ -52,6 +52,8 @@ public final class SmartReminderActivity extends Activity {
     private TextView tvSmsPerm;
     /** 【5.7.24】行程信号诊断条数与入口 */
     private TextView tvJourneyDiag;
+    /** 【5.8.3】超级岛开关：默认关，不开就不往通知里写焦点参数 */
+    private SwitchCompat swSuperIsland;
     /**
      * 全部提醒开关，顺序即页面顺序。
      *
@@ -129,6 +131,7 @@ public final class SmartReminderActivity extends Activity {
         tvSmsPerm = findViewById(R.id.tv_sms_perm);
         tvJourneyDiag = findViewById(R.id.tv_journey_diag);
         swSocial = findViewById(R.id.sw_social);
+        swSuperIsland = findViewById(R.id.sw_super_island);
         tvNightTime = findViewById(R.id.tv_night_time);
         swAutoMode = findViewById(R.id.sw_auto_mode);
         tvAutoModeStatus = findViewById(R.id.tv_auto_mode_status);
@@ -173,6 +176,7 @@ public final class SmartReminderActivity extends Activity {
             }
         });
         findViewById(R.id.card_social).setOnClickListener(v -> swSocial.toggle());
+        findViewById(R.id.card_super_island).setOnClickListener(v -> swSuperIsland.toggle());
         // 【5.7.24】行程信号诊断：本机最近 50 条，出了问题能说清是没收到还是没认出来
         findViewById(R.id.row_journey_diag).setOnClickListener(v -> {
             try {
@@ -224,6 +228,8 @@ public final class SmartReminderActivity extends Activity {
         swNightTorchGait.setChecked(SafePrefs.getBool(sp, SafeWalkPrefKey.enableNightTorchGait, false));
         swJourneyEnd.setChecked(SafePrefs.getBool(sp, SafeWalkPrefKey.journeyEndReport, true));
         swSocial.setChecked(SafePrefs.getBool(sp, SafeWalkPrefKey.enableSocialTipCard, true));
+        // 【5.8.3】超级岛默认关：用户嫌「没事儿就搁那嘎达显示个超级岛」
+        swSuperIsland.setChecked(SafePrefs.getBool(sp, SafeWalkPrefKey.enableSuperIsland, false));
         swAutoMode.setChecked(SafePrefs.getBool(sp, SafeWalkPrefKey.enableAutoTravelMode, false));
         updateNightTimeLabel();
         updateAutoUi();
@@ -259,6 +265,10 @@ public final class SmartReminderActivity extends Activity {
                     + "小窗联动闪光灯：夜间时段角落小窗显示时一起点亮、收起熄灭");
         });
         swSocial.setOnCheckedChangeListener((v, c) -> saveSwitch(SafeWalkPrefKey.enableSocialTipCard, c));
+        swSuperIsland.setOnCheckedChangeListener((v, c) -> {
+            saveSwitch(SafeWalkPrefKey.enableSuperIsland, c);
+            DiagLog.log("[smart] 超级岛开关 → " + (c ? "开（提醒可上顶部胶囊）" : "关（一律不上岛）"));
+        });
 
         // 【5.7.21】行程结束报平安：只提醒、不代发；开着但没给通知使用权时，顺手提示去授
         swJourneyEnd.setOnCheckedChangeListener((v, c) -> {

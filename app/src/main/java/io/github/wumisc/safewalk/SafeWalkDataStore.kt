@@ -154,6 +154,17 @@ object SafeWalkPrefKey {
     const val enableNightSoloRemind = "enableNightSoloRemind"
 
     /**
+     * 超级岛（HyperOS 焦点通知）开关（5.8.3）。
+     *
+     * 用户原话：「没事儿就搁那嘎达显示个超级岛，看着就烦」。岛位很贵——一旦挂上去，
+     * 顶部那块胶囊就一直占着，哪怕只是「本次行走已关闭照明」这种状态条。
+     * 默认关：SafeWalk 不再主动往 `miui.focus.param` 里写任何东西，所有提醒退回
+     * 普通通知（照样响、照样弹出的 heads-up），岛上一片安静。
+     * 用户真想要岛，在智能提醒页打开即可。
+     */
+    const val enableSuperIsland = "enableSuperIsland"
+
+    /**
      * 行走语音播报（4.8.0）：视力障碍用户专用，走路时用 TTS 轻播来电与即时消息。
      *
      * 默认关。**只在 App 进程读**（[SafeWalkA11yService] 与 [WalkVoiceAnnouncer]），
