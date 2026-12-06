@@ -1241,6 +1241,28 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         pageSettings.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
         pageFeatures.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
         pageAbout.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
+        // 【5.8.4】回到关于页永远从顶部开始，别停在上次看到的位置。
+        if (index == 2) pageAbout.scrollTo(0, 0);
+        // 【5.8.4 可观测性】用户反馈过「关于页很长、不能上下滑动」。这里量一次
+        // 视口与内容高度并落日志：下次上传诊断就能判断是「内容确实超屏但手势没生效」
+        // 还是「内容根本没超屏、只是被悬浮导航栏挡住」。节流避免切页刷屏。
+        if (index == 2) {
+            pageAbout.post(() -> {
+                try {
+                    android.view.View child = (pageAbout instanceof android.view.ViewGroup)
+                            ? ((android.view.ViewGroup) pageAbout).getChildAt(0) : null;
+                    int viewport = pageAbout.getHeight();
+                    int content = child == null ? 0 : child.getHeight();
+                    DiagLog.logThrottled("ui.about", "measure",
+                            "[ui] 关于页 视口=" + viewport + " 内容=" + content
+                                    + " 可滚=" + (content > viewport)
+                                    + " 最大滚动=" + Math.max(0, content - viewport)
+                                    + " 类型=" + pageAbout.getClass().getSimpleName(),
+                            3_000L, 60_000L);
+                } catch (Throwable ignored) {
+                }
+            });
+        }
         MainNav.select(index);
         // 首页（总开关）与功能页（智能提醒 5 项已开等汇总）都要现算，别停在旧数字
         if (index == 0 || index == 1) refreshTileStatus();
