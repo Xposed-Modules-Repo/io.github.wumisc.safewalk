@@ -1,13 +1,42 @@
 # 更新日志
 
-## [5.8.4-lx112 · 156] - 2026-12-06 主界面三页可滚动
+## [5.8.5-lx113 · 157] — 关于页终于能滑了（padding 被覆盖的真因）
 
-用户原话：「关于页面很长，还不能上下滑动，这很难受」。
+### 真因：`android:padding` 把 `paddingTop` / `paddingBottom` 顶掉
 
-- 首页 / 功能 / 关于三页的滚动容器补齐滚动开关：`clipToPadding="false"`（最后一张卡能滚到悬浮导航栏之上，不会被 110dp 底部留白吃掉行程）、`scrollbars="vertical"`（屏幕上始终能看出这页可滚）、`nestedScrollingEnabled="true"`、`overScrollMode="always"`。
-- 之前 `clipToPadding` 默认 true：底部 110dp 留白其实是「夹在视口里」的，内容可滚动量被白白吞掉一段，页面看起来「很长却滑不动」。
-- 切到关于页时自动回到顶部，不再停在上次位置。
-- 新增一条诊断：切到关于页时量一次「视口高度 / 内容高度 / 可滚 / 最大滚动」，节流落盘。下次上传日志就能判断到底是手势没生效，还是内容被悬浮导航栏挡住。
+三页从 5.6.x 起就是 `ScrollView`，容器从来没错。错在这一组属性：
+
+```xml
+android:padding="20dp"
+android:paddingTop="40dp"
+android:paddingBottom="110dp"
+```
+
+同一个 View 上 `android:padding` 与单边 padding 同时声明时，先解析的被后解析的覆盖，
+实测（Robolectric 真布局）拿到的是 `paddingTop=20dp、paddingBottom=20dp`：
+
+- 底部留白从 110dp 退化成 20dp，悬浮液态玻璃导航栏（高约 72dp + 底部 44dp）正好压住最后两行；
+- 更致命的是可滚动量 = 内容高 + 上下留白 − 视口高。留白被压扁后这个值 ≤ 0，
+  `ScrollView` 认为自己「一屏装得下」，**手指怎么滑都不动**；
+- 于是出现「页面很长（其实被导航栏挡住一截）又滑不动」的错觉。
+
+### 修法
+
+- 左右内边距改写成 `android:paddingLeft` / `android:paddingRight`，上下留白恢复 40dp / 110dp；
+- 配合 `clipToPadding="false"`，行尾 110dp 留白正式计入可滚动范围，最后一张卡（诊断日志）
+  可以滚到悬浮导航栏之上；
+- `scrollbars="vertical"` + `fadeScrollbars="false"`，屏幕右缘常显细滚动条，一眼能看出这页可滚；
+- `overScrollMode="always"`，到顶到底有回弹，手感上确认「到底了」而不是「滑不动」。
+
+实测（Robolectric，411×891dp，内容撑到 3000px）：`range=1110`、滚到底后最后一行底部 603px、
+远在导航栏上沿（2010px）之上。
+
+### 防回归
+
+- 新增 `MainScrollContractTest#scrollPagesMustNotUseShorthandPadding`：三页不许出现
+  `android:padding="..."`，左右必须分开写，上下留白必须显式保留；
+- 切到关于页的诊断日志升级为 `[ui] 关于页 视口=… 内容=… 上下留白=…/… 可滚=… 最大滚动=…`，
+  下次再有「滑不动」直接看 `可滚` 与 `最大滚动` 两个数，不用猜。
 
 ## [5.8.3-lx111 · 155] - 2026-12-05 超级岛开关（默认关）
 

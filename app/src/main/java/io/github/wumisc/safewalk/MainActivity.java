@@ -1244,8 +1244,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         // 【5.8.4】回到关于页永远从顶部开始，别停在上次看到的位置。
         if (index == 2) pageAbout.scrollTo(0, 0);
         // 【5.8.4 可观测性】用户反馈过「关于页很长、不能上下滑动」。这里量一次
-        // 视口与内容高度并落日志：下次上传诊断就能判断是「内容确实超屏但手势没生效」
-        // 还是「内容根本没超屏、只是被悬浮导航栏挡住」。节流避免切页刷屏。
+        // 视口、内容高度与底部留白并落日志：可滚=0 就说明「内容 + 上下留白」没超过视口，
+        // 那再怎么滑都不动（5.8.4 之前就是 padding 被 android:padding 覆盖导致的）。
+        // 节流避免切页刷屏。
         if (index == 2) {
             pageAbout.post(() -> {
                 try {
@@ -1253,10 +1254,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                             ? ((android.view.ViewGroup) pageAbout).getChildAt(0) : null;
                     int viewport = pageAbout.getHeight();
                     int content = child == null ? 0 : child.getHeight();
+                    int padTop = pageAbout.getPaddingTop();
+                    int padBottom = pageAbout.getPaddingBottom();
+                    int maxScroll = Math.max(0, content + padTop + padBottom - viewport);
                     DiagLog.logThrottled("ui.about", "measure",
                             "[ui] 关于页 视口=" + viewport + " 内容=" + content
-                                    + " 可滚=" + (content > viewport)
-                                    + " 最大滚动=" + Math.max(0, content - viewport)
+                                    + " 上下留白=" + padTop + "/" + padBottom
+                                    + " 可滚=" + (maxScroll > 0)
+                                    + " 最大滚动=" + maxScroll
                                     + " 类型=" + pageAbout.getClass().getSimpleName(),
                             3_000L, 60_000L);
                 } catch (Throwable ignored) {

@@ -30,7 +30,8 @@
             android:fillViewport="true"
             android:nestedScrollingEnabled="true"
             android:overScrollMode="always"
-            android:padding="20dp"
+            android:paddingLeft="20dp"
+            android:paddingRight="20dp"
             android:paddingTop="40dp"
             android:paddingBottom="110dp"
             android:scrollbars="vertical">
@@ -166,7 +167,8 @@
             android:fillViewport="true"
             android:nestedScrollingEnabled="true"
             android:overScrollMode="always"
-            android:padding="20dp"
+            android:paddingLeft="20dp"
+            android:paddingRight="20dp"
             android:paddingTop="40dp"
             android:paddingBottom="110dp"
             android:scrollbars="vertical"
@@ -394,15 +396,14 @@
         </ScrollView>
 
         <!-- ==================== 关于 ==================== -->
-        <!-- 【5.8.4 滚动修复】原来这里是 ScrollView：条目一多（检查更新 / GitHub /
-             反馈 / 致敬 / 感谢 / 隐藏图标 / 隐藏最近任务 / 诊断日志 / 隐私说明）整页就
-             超过一屏，用户反馈「页面很长，还不能上下滑动」。
-             换成 NestedScrollView 并显式打开滚动相关开关：
-               · clipToPadding=false：内容可以滚到 110dp 底部留白之下，最后一张卡不会
-                 永远卡在悬浮导航栏后面；
-               · scrollbars=vertical + 不淡出：屏幕上始终有一条细滚动条，能看出来这页可滚；
-               · nestedScrollingEnabled=true：与外层/Compose 手势共存。
-             主界面是 Activity 里的静态 XML，换成 NestedScrollView 不涉及任何子 View 改动。 -->
+        <!-- 【5.8.4 滚动修复 · 真因】三页一直是 ScrollView，问题出在 padding 属性打架：
+             `android:padding="20dp"` 会把同时声明的 paddingTop="40dp" / paddingBottom="110dp"
+             覆盖掉（同一组属性后解析者胜），底部留白实际只有 20dp。
+             于是「内容高度 + 上下留白 − 视口高度 ≤ 0」→ 可滚动量恒为 0，
+             最后几行（隐私说明 / 诊断日志）正好卡在悬浮导航栏后面，怎么滑都不动。
+             修法：左右内边距改用 paddingLeft / paddingRight，让 paddingTop / paddingBottom 生效；
+             同时 clipToPadding=false，行尾 110dp 留白算进可滚动范围，最后一张卡能滚到导航栏之上。
+             设 clipOverflow 相关：scrollbars=vertical + 不淡出，屏幕上能看出这页可滚。 -->
         <ScrollView
             android:id="@+id/page_about"
             android:layout_width="match_parent"
@@ -413,7 +414,8 @@
             android:isScrollContainer="true"
             android:nestedScrollingEnabled="true"
             android:overScrollMode="always"
-            android:padding="20dp"
+            android:paddingLeft="20dp"
+            android:paddingRight="20dp"
             android:paddingTop="40dp"
             android:paddingBottom="110dp"
             android:scrollbars="vertical"
