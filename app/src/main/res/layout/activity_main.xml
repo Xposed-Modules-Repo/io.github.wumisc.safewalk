@@ -49,12 +49,20 @@
                     android:textSize="24sp"
                     android:textStyle="bold" />
 
+                <!-- 【5.8.6】标题下这行改成轮播：门限（不依赖 root/框架）、装了框架多什么、
+                     以及「可以分享给朋友」。
+                     为什么 minLines=2 固定两行：文案长度不一，不预留高度会让下面整块内容
+                     在每次切换时上下抖动；固定两行后只做透明度交叉淡出，版面完全不动。
+                     accessibilityLiveRegion=none：读屏不跟着每 5 秒念一遍，只在用户聚焦时读当前这句。 -->
                 <TextView
+                    android:id="@+id/tv_home_ticker"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="海阔天空，勇敢去走。步行状态由模块自行判定，不依赖 GMS。"
+                    android:accessibilityLiveRegion="none"
                     android:lineSpacingExtra="4dp"
+                    android:minLines="2"
+                    android:text="@string/home_ticker_fallback"
                     android:textColor="@color/text_hint"
                     android:textSize="13sp" />
 

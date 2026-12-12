@@ -28,4 +28,15 @@
     <string name="orient_port_hint">系统竖着拿时，小窗窗口框做成横条还是竖条。注意竖条窗口的画面永远不旋转，这是写死的规则。</string>
     <string name="orient_facing_title">后摄转正方向</string>
     <string name="orient_facing_hint">直接指定画面最终朝哪边，目测哪边朝上就选哪边。只在横条小窗生效；竖条窗口画面恒不转。选「自动」恢复原来的自动推断。</string>
+
+    <!-- 【5.8.6】首页标题下那行动态文字：轮播「门槛 / 能做什么 / 分享」三类信息。
+         每条控制在 40 字内（13sp、411dp 宽下正好两行），按顺序累积，不用形容词堆砌。 -->
+    <string name="home_ticker_fallback">不需要 Root，也不用装框架：行走模式、路况小窗、SOS 装上就能用。</string>
+
+    <string-array name="home_ticker_lines">
+        <item>不需要 Root，也不用装框架：行走模式、路况小窗、SOS 装上就能用。</item>
+        <item>装了 LSPosed 或 KernelSU，才解锁 50 步提醒、超级岛与 UI 适配。</item>
+        <item>好用就转给走夜路的朋友——他不装框架也能先用起来。</item>
+        <item>海阔天空，勇敢去走。步行状态由模块自行判定，不依赖 GMS。</item>
+    </string-array>
 </resources>

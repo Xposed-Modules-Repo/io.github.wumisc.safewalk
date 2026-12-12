@@ -488,12 +488,47 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         // 首次装完 SystemUI 里没有本模块代码，不重启等于所有开关都点不动；
         // 覆盖升级同理会继续跑旧类。用户确认重启后写入 ackedVersionCode，
         // 之后 shouldPrompt 自然返回 false，不会反复打扰。
+        // 【5.8.6】标题下的轮播文案：回到首页从头播，别接着上次那句。
+        startHomeTicker();
         // 放在 onResume 而不是只在 onCreate：从首次引导页返回时也要能弹出来。
         // 【热重载对齐】给 Hook 留出 init 的时间：libxposed API 102 热重载后
         // 新一代要等 2 秒再初始化，成功后才会发 MODULE_READY。以前 1.5 秒就判，
         // 会在热重载刚完成时抢先弹「还要重启」，正好和真实状态相反。
         // 4 秒后再判断；若 ready 标记已到，会直接跳过。
         getWindow().getDecorView().postDelayed(this::maybePromptRestartForUpdate, 4000);
+    }
+
+    /**
+     * 【5.8.6】首页标题下那行动态文字。
+     *
+     * 必须跟着 Activity 生命周期走：onResume 从第一条重新开始，onPause 立刻停掉定时器 ——
+     * 首页是常开页面，留一个每 5 秒的 Handler 任务没有任何收益，只会白白唤醒 CPU。
+     */
+    private HomeTicker homeTicker;
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        // 页面看不见就停：这是首页，用户一天可能进出十几次，定时器必须随手关掉。
+        if (homeTicker != null) homeTicker.stop();
+    }
+
+    /**
+     * 启动标题下的轮播。文案在 {@code strings.xml#home_ticker_lines}，第一条就是
+     * 「不需要 Root、不用装框架也能用」——这是要告诉所有新用户的事，必须第一句出现，
+     * 不能排在分享那条后面。
+     */
+    private void startHomeTicker() {
+        android.widget.TextView ticker = findViewById(R.id.tv_home_ticker);
+        if (ticker == null) return;
+        String[] lines = getResources().getStringArray(R.array.home_ticker_lines);
+        if (homeTicker == null) {
+            homeTicker = new HomeTicker(ticker, lines,
+                    HomeTicker.DEFAULT_INTERVAL_MS,
+                    HomeTicker.animationsAllowed(getContentResolver()));
+        }
+        ticker.setContentDescription(HomeTicker.accessibilitySummary(lines));
+        homeTicker.start();
     }
 
     private SharedPreferences xsp() {
