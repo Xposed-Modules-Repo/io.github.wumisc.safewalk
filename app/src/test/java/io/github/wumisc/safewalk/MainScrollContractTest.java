@@ -1,5 +1,6 @@
 package io.github.wumisc.safewalk;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
@@ -29,11 +30,14 @@ import org.junit.runners.JUnit4;
 public class MainScrollContractTest {
 
     @Test
-    public void allThreePagesAreScrollViews() throws IOException {
+    public void allThreePagesUseSafeScrollView() throws IOException {
         String layout = read("app/src/main/res/layout/activity_main.xml");
-        // ScrollView 开标签 3 个 + 闭标签 3 个
-        assertTrue("三页都必须是滚动容器", count(layout, "<ScrollView") == 3);
-        assertTrue("闭标签数量要配平", count(layout, "</ScrollView>") == 3);
+        String open = "<io.github.wumisc.safewalk.SafeScrollView";
+        String close = "</io.github.wumisc.safewalk.SafeScrollView>";
+        assertTrue("三页都要换成能接住竖向手势的 SafeScrollView", count(layout, open) == 3);
+        assertTrue("闭标签数量要配平", count(layout, close) == 3);
+        assertTrue("不得残留原生 ScrollView（它不接管手势，滑一下会变点击）",
+                count(layout, "<ScrollView") == 0);
         assertTrue("首页", layout.contains("android:id=\"@+id/page_settings\""));
         assertTrue("功能页", layout.contains("android:id=\"@+id/page_features\""));
         assertTrue("关于页", layout.contains("android:id=\"@+id/page_about\""));
@@ -42,16 +46,14 @@ public class MainScrollContractTest {
     @Test
     public void aboutPageDeclaresScrollEssentials() throws IOException {
         String layout = read("app/src/main/res/layout/activity_main.xml");
-        int i = layout.indexOf("@+id/page_about");
-        assertTrue("找不到关于页", i > 0);
-        // 开始标签跨多行：从 id 起取足量上下文，检查到下一个空行前的属性块
-        int end = layout.indexOf('>', i);
-        String tag = layout.substring(Math.max(0, i - 120), Math.min(layout.length(), end + 1));
+        String tag = openTag(layout, "@+id/page_about");
+        assertTrue("找不到关于页", !tag.isEmpty());
         assertTrue("clipToPadding=false：最后一张卡要能滚过底部留白",
                 tag.contains("clipToPadding=\"false\""));
         assertTrue("要显示竖向滚动条", tag.contains("scrollbars=\"vertical\""));
-        assertTrue("fillViewport=true", tag.contains("fillViewport=\"true\""));
-        assertTrue("底部留白要够悬浮导航栏", tag.contains("paddingBottom=\"110dp\""));
+        assertFalse("fillViewport 会把内容强行拉满一屏，可滚动量被抹成 0",
+                tag.contains("fillViewport"));
+        assertTrue("底部留白要够悬浮导航栏 + 抬离遮挡区", tag.contains("paddingBottom=\"140dp\""));
     }
 
     /**
@@ -67,8 +69,19 @@ public class MainScrollContractTest {
                     !tag.contains("android:padding=\""));
             assertTrue(id + " 左右内边距要显式写", tag.contains("android:paddingLeft=\"20dp\"")
                     && tag.contains("android:paddingRight=\"20dp\""));
-            assertTrue(id + " 底部留白要够悬浮导航栏", tag.contains("android:paddingBottom=\"110dp\""));
+            assertTrue(id + " 底部留白要够悬浮导航栏 + 抬离遮挡区",
+                    tag.contains("android:paddingBottom=\"140dp\""));
             assertTrue(id + " 顶部留白要被尊重", tag.contains("android:paddingTop=\"40dp\""));
+        }
+    }
+
+    /** 【5.8.7】三页都不许再用 fillViewport：它会把内容撑到正好一屏，直接抹掉可滚动量。 */
+    @Test
+    public void noPageUsesFillViewport() throws IOException {
+        String layout = read("app/src/main/res/layout/activity_main.xml");
+        for (String id : new String[]{"page_settings", "page_features", "page_about"}) {
+            String tag = openTag(layout, "@+id/" + id);
+            assertFalse(id + " 不得使用 fillViewport", tag.contains("fillViewport"));
         }
     }
 

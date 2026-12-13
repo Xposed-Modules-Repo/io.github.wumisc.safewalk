@@ -1,5 +1,42 @@
 # 更新日志
 
+## [5.8.7-lx115 · 159] — 列表真的能滑了，滑动也不再把「诊断日志」开关点开
+
+### 前两次都改错了，这次实测到根上
+
+用 Robolectric 把 `fillViewport` 关掉后重新量（411×891dp）：
+
+```
+关于页 内容自然高度 1713px + 上留白 120 + 下留白 330 = 2163px
+视口 2340px  →  可滚动量 -177px
+```
+
+三件事叠在一起：
+
+1. **内容本来就不足一屏** → `ScrollView.canScroll` 恒为 false，滚不动是"如实"的；
+2. **`fillViewport="true"` 把内容强行撑到 1890px（正好填满）** → 连"差一点点"的余量都被抹平，
+   这是"永远滑不动"的直接原因，5.8.4/5.8.5 改 padding 都绕不过它；
+3. **不能滚时标准 ScrollView 不拦截手势** → DOWN→MOVE→UP 全部落在最后一行可点的
+   「诊断日志」上，而 `View` 在 MOVE 超出 slop 后只是取消按压态，**UP 时照样 performClick**
+   —— 于是"滑一下就点开日志开关"，正是用户说的误触。
+
+### 修法（三处一起，缺一不可）
+
+- 三页容器换成新的 `SafeScrollView`：竖向位移超过 slop 且竖向分量更大时，
+  **无条件接管事件流**（`onInterceptTouchEvent` 返回 true）。接管后系统给目标子 View 补发
+  `ACTION_CANCEL`，按压态清掉、onClick 不触发；横向手势一律放行，不影响左右滑切页。
+- 去掉三页的 `fillViewport`：不再把内容拉满一屏，内容一超屏立刻就有真实滚动量。
+- `paddingBottom` 110dp → 140dp：关掉 fillViewport 后这段留白才真正计入可滚动范围，
+  最后一张卡能抬离悬浮导航栏。
+- 顺手删掉 `isScrollContainer`（那是给 Window 的标记，挂在 ScrollView 上只会误导排查）。
+
+### 防回归
+
+- `SafeScrollViewTest`：竖向 20px×10 必须在中途接管、横向 30px 一律不拦、2px 抖动仍算点击、
+  拖动期间 `onTouchEvent` 必须继续消费（否则抬手会被上抛）。
+- `MainScrollContractTest`：三页必须是 `SafeScrollView`、不得残留原生 `<ScrollView`、
+  不得出现 `fillViewport`、`paddingBottom >= 140dp`。
+
 ## [5.8.6-lx114 · 158] — 首页标题下的动态文字：把「门槛」讲清楚
 
 ### 为什么做

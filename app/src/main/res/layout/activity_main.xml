@@ -22,18 +22,17 @@
         android:layout_height="match_parent">
 
         <!-- ==================== 首页 ==================== -->
-        <ScrollView
+        <io.github.wumisc.safewalk.SafeScrollView
             android:id="@+id/page_settings"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
-            android:fillViewport="true"
             android:nestedScrollingEnabled="true"
             android:overScrollMode="always"
             android:paddingLeft="20dp"
             android:paddingRight="20dp"
             android:paddingTop="40dp"
-            android:paddingBottom="110dp"
+            android:paddingBottom="140dp"
             android:scrollbars="vertical">
 
             <LinearLayout
@@ -160,25 +159,24 @@
                 </LinearLayout>
 
             </LinearLayout>
-        </ScrollView>
+        </io.github.wumisc.safewalk.SafeScrollView>
 
         <!-- ==================== 功能 ==================== -->
         <!-- 【5.7.14】原「首页」里的四行入口整块迁到这里：总开关在最上面，下面才是
              智能提醒、行走模式、急救卡。这样首页只回答「我现在什么状态」，
              「要改什么」都进这一页，两页都不至于堆成流水账。 -->
-        <ScrollView
+        <io.github.wumisc.safewalk.SafeScrollView
             android:id="@+id/page_features"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:background="@color/bg"
             android:clipToPadding="false"
-            android:fillViewport="true"
             android:nestedScrollingEnabled="true"
             android:overScrollMode="always"
             android:paddingLeft="20dp"
             android:paddingRight="20dp"
             android:paddingTop="40dp"
-            android:paddingBottom="110dp"
+            android:paddingBottom="140dp"
             android:scrollbars="vertical"
             android:visibility="gone">
 
@@ -401,31 +399,36 @@
                 </LinearLayout>
 
             </LinearLayout>
-        </ScrollView>
+        </io.github.wumisc.safewalk.SafeScrollView>
 
         <!-- ==================== 关于 ==================== -->
-        <!-- 【5.8.4 滚动修复 · 真因】三页一直是 ScrollView，问题出在 padding 属性打架：
-             `android:padding="20dp"` 会把同时声明的 paddingTop="40dp" / paddingBottom="110dp"
-             覆盖掉（同一组属性后解析者胜），底部留白实际只有 20dp。
-             于是「内容高度 + 上下留白 − 视口高度 ≤ 0」→ 可滚动量恒为 0，
-             最后几行（隐私说明 / 诊断日志）正好卡在悬浮导航栏后面，怎么滑都不动。
-             修法：左右内边距改用 paddingLeft / paddingRight，让 paddingTop / paddingBottom 生效；
-             同时 clipToPadding=false，行尾 110dp 留白算进可滚动范围，最后一张卡能滚到导航栏之上。
-             设 clipOverflow 相关：scrollbars=vertical + 不淡出，屏幕上能看出这页可滚。 -->
-        <ScrollView
+        <!-- 【5.8.7 滚动与误触 · 两次修错后的正确结论】
+             实测（Robolectric，411×891dp）关掉 fillViewport 后，关于页内容自然高度
+             1713px，加 120px 上留白 + 330px 下留白 = 2163px，仍比视口 2340px 矮 177px。
+             也就是说：
+               · 内容本来就不足一屏 → ScrollView 的 canScroll 恒为 false，确实滚不动；
+               · 而 fillViewport="true" 又把它强行撑到 1890px（正好填满），
+                 可滚动量被抹成 0，连"差一点点"的机会都没有；
+               · 不能滚时标准 ScrollView 不拦截手势，DOWN→MOVE→UP 全落在最后那一行
+                 可点的「诊断日志」上，UP 照样 performClick —— 这就是"滑一下就误触"。
+             所以三处一起改：
+               1) 容器换成 SafeScrollView：竖向位移超 slop 就接管事件流，子 View 收到
+                  ACTION_CANCEL，按压态取消，"滑"不会再变成"点"；
+               2) 去掉 fillViewport：不再把内容强行拉满一屏；
+               3) paddingBottom 提到 140dp：这段留白现在真正计入可滚动范围，
+                  内容一旦超屏，最后一张卡能抬离悬浮导航栏的遮挡区。 -->
+        <io.github.wumisc.safewalk.SafeScrollView
             android:id="@+id/page_about"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:background="@color/bg"
             android:clipToPadding="false"
-            android:fillViewport="true"
-            android:isScrollContainer="true"
             android:nestedScrollingEnabled="true"
             android:overScrollMode="always"
             android:paddingLeft="20dp"
             android:paddingRight="20dp"
             android:paddingTop="40dp"
-            android:paddingBottom="110dp"
+            android:paddingBottom="140dp"
             android:scrollbars="vertical"
             android:fadeScrollbars="false"
             android:visibility="gone">
@@ -661,7 +664,7 @@
                      关于页不再重复摆一个。撤回同意放在那颗按钮的长按上（见 MainActivity）。 -->
 
             </LinearLayout>
-        </ScrollView>
+        </io.github.wumisc.safewalk.SafeScrollView>
 
     </FrameLayout>
 
