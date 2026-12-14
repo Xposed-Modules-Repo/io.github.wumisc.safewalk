@@ -41,6 +41,8 @@ public class ThanksActivity extends Activity {
             new Helper("不羁", "酷安", "· 资金支持（赞助）\n· 感谢对本项目的支持", 0),
             new Helper("我是寂寞的花", "酷安", "· 真机测试\n· 超广角思路与看法", 0),
             new Helper("小鳥游星野酱", "酷安", "提出 HyperOS 3 适配问题", 0),
+            new Helper("*骞", "用户", "感谢反馈与支持", 0),
+            new Helper("*宜", "用户", "感谢反馈与支持", 0),
     };
 
     private static final class Helper {
@@ -158,10 +160,23 @@ public class ThanksActivity extends Activity {
         }
     }
 
-    /** 首字符兜底头像；codePoint 避免截断 emoji / 代理对 */
+    /**
+     * 首字符兜底头像；codePoint 避免截断 emoji / 代理对。
+     *
+     * 打码名（"*骞"、"*宜"）要先跳过 "*"、"·"、空白这类非文字前缀，否则整列头像
+     * 全是同一个星号，根本分不清是谁。
+     */
     private static String initialOf(String name) {
-        if (name == null || name.isEmpty()) return "?";
-        return new String(Character.toChars(name.codePointAt(0))).toUpperCase(Locale.ROOT);
+        if (name == null) return "?";
+        String s = name.trim();
+        int i = 0;
+        while (i < s.length()) {
+            int cp = s.codePointAt(i);
+            if (Character.isLetterOrDigit(cp)) break;
+            i += Character.charCount(cp);
+        }
+        if (i >= s.length()) return "?";
+        return new String(Character.toChars(s.codePointAt(i))).toUpperCase(Locale.ROOT);
     }
 
     /** 行间分隔线：1px，左缩进 16dp，与全站行式卡片一致 */
