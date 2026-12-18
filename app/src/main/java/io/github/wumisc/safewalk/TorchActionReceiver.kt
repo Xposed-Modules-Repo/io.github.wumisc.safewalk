@@ -24,10 +24,30 @@ class TorchActionReceiver : BroadcastReceiver() {
         // @JvmField：跨层直接读常量，避免走 Companion.getX()
         @JvmField val ACTION_TORCH_ON = io.github.wumisc.safewalk.torch.ACTION_APP_TORCH_ON
         @JvmField val ACTION_TORCH_OFF = io.github.wumisc.safewalk.torch.ACTION_APP_TORCH_OFF
+        /** 【5.8.9】Hook 委托：手电静置省电提醒由应用进程（本接收器）发通知 */
+        @JvmField val ACTION_TORCH_IDLE_NOTIFY =
+            io.github.wumisc.safewalk.torch.ACTION_TORCH_IDLE_NOTIFY
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
+        // 【5.8.9】手电静置提醒：Hook 在 SystemUI 里点不了「本应用的通知」，
+        // 只发指令过来，由应用进程真正 notify（包名/渠道都归属本应用）。
+        if (action == ACTION_TORCH_IDLE_NOTIFY) {
+            if (!ReceiverCompat.isTrustedCommand(
+                    this, intent.getStringExtra(SafeWalkPrefKey.EXTRA_BROADCAST_TOKEN)
+                )
+            ) return
+            val app = context.applicationContext
+            DiagLog.init(app)
+            DiagLog.log("[torch] 收到 Hook 委托：手电静置提醒 → 应用进程发通知")
+            try {
+                SafeWalkNotificationManager(app).torchIdleReminder()
+            } catch (t: Throwable) {
+                DiagLog.log("[torch] 手电静置提醒发送失败: ${t.message}")
+            }
+            return
+        }
         if (action != ACTION_TORCH_ON && action != ACTION_TORCH_OFF) return
         // uid 优先（API 34+）+ 令牌兜底：否则任意应用发一条广播就能点灯/熄灯
         if (!ReceiverCompat.isTrustedCommand(

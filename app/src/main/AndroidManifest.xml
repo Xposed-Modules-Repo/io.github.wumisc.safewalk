@@ -549,6 +549,8 @@
             <intent-filter>
                 <action android:name="io.github.wumisc.safewalk.APP_TORCH_ON" />
                 <action android:name="io.github.wumisc.safewalk.APP_TORCH_OFF" />
+                <!-- 5.8.9：Hook 委托的「手电静置省电提醒」由应用进程发通知 -->
+                <action android:name="io.github.wumisc.safewalk.TORCH_IDLE_NOTIFY" />
             </intent-filter>
         </receiver>
 

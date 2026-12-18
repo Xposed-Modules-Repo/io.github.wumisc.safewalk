@@ -16,5 +16,14 @@ const val ACTION_CLOSE_TORCH = "io.github.wumisc.safewalk.CLOSE_TORCH"
 const val ACTION_APP_TORCH_ON = "io.github.wumisc.safewalk.APP_TORCH_ON"
 const val ACTION_APP_TORCH_OFF = "io.github.wumisc.safewalk.APP_TORCH_OFF"
 
+/**
+ * Hook（SystemUI）→ App：手电静置省电提醒，委托应用进程发通知。
+ *
+ * 5.8.9 起不再由 Hook 直接用 SystemUI 的 Context notify：那样通知归属
+ * `com.android.systemui`，会被 ROM 压制（通知栏/锁屏都看不到）。
+ * 与久坐/电量/夜间照明委托同一条思路；令牌校验见 TorchActionReceiver。
+ */
+const val ACTION_TORCH_IDLE_NOTIFY = "io.github.wumisc.safewalk.TORCH_IDLE_NOTIFY"
+
 const val TORCH_CHANNEL_ID = "safewalk_torch"
 const val TORCH_NOTIFY_ID = 2003

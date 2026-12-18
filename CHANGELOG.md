@@ -1,5 +1,26 @@
 # 更新日志
 
+## [5.8.9-lx117 · 161] — 夜间手电筒通知重新看得见（锁屏可见 + 迁回应用进程）
+
+用户原话：「夜间手电筒通知还是没做好啊，最近看不着了」。查下来是两件事叠在一起：
+
+- **5.8.2 锁屏一刀切**：全部日常通知（含夜间照明、夜间手电筒）被设成渠道 + 单条双层
+  `VISIBILITY_SECRET`。但夜间手电的通知恰恰是夜里锁着屏、放兜里时要用——锁屏看不见
+  等于没有开关/提醒入口。现在只把**夜间两条**恢复 `VISIBILITY_PUBLIC`：
+  `SAFEWALK_NIGHT_TORCH`（夜间照明状态条）与 `SAFEWALK_TORCH_IDLE`（夜间手电筒静置提醒）；
+  出行提醒、行程结束、行走常驻仍保持锁屏 SECRET。
+- **通知归属还是系统界面**：静置提醒（手电开着静置到阈值 → 「手电筒已开启 · 关闭手电」）
+  一直由 SystemUI 里的 Hook 用系统界面的 Context 发出，归属 `com.android.systemui`，
+  会被 ROM 当「系统界面自己发的」压制。5.6.16 只把久坐/电量/夜间照明迁回应用进程，
+  漏了这一条。现在 Hook 只负责判定，通过带令牌的 `ACTION_TORCH_IDLE_NOTIFY` 广播委托
+  Manifest 注册的 `TorchActionReceiver` 在应用进程发通知（服务没跑也能拉起进程）；
+  渠道与通知 ID 换成本应用自己的 `SAFEWALK_TORCH_IDLE` / `1015`，按钮仍是透明页
+  `TorchActionActivity` 的 `ACTION_APP_TORCH_OFF`。
+- Hook 侧旧渠道 `safewalk_torch` 与旧通知同步恢复 PUBLIC（兜底路径不再把通知藏掉）。
+- 新增 `TorchIdleNoticeTest` 6 项（单条/渠道锁屏可见、关闭按钮落点、日常提醒仍 SECRET、
+  正确令牌发通知、错误/缺失令牌丢弃、Hook 委托接线）；`LockScreenPrivacyContractTest`
+  按新规则改写（日常 SECRET / 夜间手电 PUBLIC）。
+
 ## [5.8.8-lx116 · 160] — 感谢名单新增两位用户
 
 - 感谢名单加入 **\*骞**、**\*宜**（反馈与支持）。

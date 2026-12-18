@@ -723,9 +723,13 @@ class SafeWalkLSPHook : SensorEventListener {
             // 阈值直接从 Hook 已缓存的配置读，不再单独开一条 60 秒的跨进程轮询
             step("手电静置提醒") {
                 val mgr = torchNotifyManager ?: return@step
-                torchReminder = TorchStaticReminder(mgr, ctx!!) {
-                    (prefFloat(SafeWalkPrefKey.torchStaticMinutes, 12f) * 60_000L).toLong()
-                }
+                torchReminder = TorchStaticReminder(mgr, ctx!!,
+                    thresholdProvider = {
+                        (prefFloat(SafeWalkPrefKey.torchStaticMinutes, 12f) * 60_000L).toLong()
+                    },
+                    // 【5.8.9】不再用 SystemUI 的 Context 自己 notify（归属 com.android.systemui
+                    // 会被 ROM 压制，通知栏/锁屏都看不到）：委托应用进程发，渠道与通知都归本应用。
+                    onReminder = { notifyTorchIdleReminder() })
             }
 
             // 控制类跨进程广播（手电 / 重启 / 配置变更 / 日志回传 / 预览回执）
@@ -2127,6 +2131,27 @@ class SafeWalkLSPHook : SensorEventListener {
             )
         } catch (t: Throwable) {
             diag("[notif] 委托 App 发通知失败($kind): ${t.message}")
+        }
+    }
+
+    /**
+     * 【5.8.9】手电静置省电提醒：委托应用进程发通知。
+     *
+     * 走 Manifest 注册的 [TorchActionReceiver]（不是仅动态注册的预览服务接收器）：
+     * 用户可能只是用控制中心开了手电、行走模式服务并没在跑，仍必须能把通知弹出来。
+     * 应用进程被回收时，SystemUI 发来的这条广播会把进程拉起来（与 CRASH_DETECTED 同一条路）。
+     */
+    private fun notifyTorchIdleReminder() {
+        try {
+            ctx?.sendBroadcast(
+                Intent(io.github.wumisc.safewalk.torch.ACTION_TORCH_IDLE_NOTIFY).apply {
+                    setPackage(APP_PKG)
+                    putExtra(SafeWalkPrefKey.EXTRA_BROADCAST_TOKEN, SafeWalkPrefKey.BROADCAST_TOKEN)
+                }
+            )
+            diag("[torch] 手电静置提醒 → 已委托应用进程发通知")
+        } catch (t: Throwable) {
+            diag("[torch] 手电静置提醒委托失败: ${t.message}")
         }
     }
 

@@ -32,6 +32,17 @@ class SafeWalkNotificationManager(private val ctx: Context) {
         const val CHANNEL_NIGHT_TORCH = "SAFEWALK_NIGHT_TORCH"
 
         /**
+         * 【5.8.9】夜间手电筒「静置省电提醒」渠道（原 `torch/TorchNotifyChannel.kt` 的
+         * `safewalk_torch`，由 SystemUI 里的 Hook 用系统界面 Context 发出）。
+         *
+         * 为什么搬回应用进程：Hook 挂在 SystemUI 进程里，用它的 Context 发的通知归属
+         * `com.android.systemui`，ROM 会当成「系统界面自己发的」直接压制，通知栏/锁屏
+         * 都看不到——5.6.16 把久坐/电量/夜间照明改成委托应用进程发之后，只剩这一条
+         * 还留在 SystemUI 侧，用户反馈「夜间手电筒通知最近看不着了」就是它。
+         */
+        const val CHANNEL_TORCH_IDLE = "SAFEWALK_TORCH_IDLE"
+
+        /**
          * 【5.7.21】行程结束（到站 / 落地 / 到了）提醒渠道。
          *
          * 它不是状态展示而是**真正需要被看见**的一条提醒，所以保留默认铃声与振动；
@@ -65,6 +76,9 @@ class SafeWalkNotificationManager(private val ctx: Context) {
 
         /** 夜间独行提醒（夜间累计步行 10 分钟） */
         const val ID_NIGHT_SOLO = 1013
+
+        /** 夜间手电筒 · 手电开着长时间静置的省电提醒（5.8.9 起由应用进程发） */
+        const val ID_TORCH_IDLE = 1015
 
         /** 本模块包名，用于构造跨进程 PendingIntent */
         private const val APP_PKG = "io.github.wumisc.safewalk"
@@ -127,7 +141,27 @@ class SafeWalkNotificationManager(private val ctx: Context) {
                     description = "小窗点亮闪光灯时的状态展示，可一键关灯"
                     setSound(null, null)
                     enableVibration(false)
-                    lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
+                    // 【5.8.9】夜间用手电时人往往锁着屏／把手机放兜里：这条是开关手电的
+                    // 唯一入口，5.8.2 把它设成 SECRET 后锁屏彻底「看不着了」，现恢复公开。
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                }
+            )
+
+            // 【5.8.9】夜间手电筒 · 静置省电提醒（原 Hook 侧 SystemUI 通知迁回应用进程）
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_TORCH_IDLE, "SafeWalk夜间手电", NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "手电开着长时间静置时的省电提醒，可一键关闭手电"
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0, 200, 100, 200)
+                    setSound(
+                        android.media.RingtoneManager.getDefaultUri(
+                            android.media.RingtoneManager.TYPE_NOTIFICATION
+                        ), null
+                    )
+                    // 夜间提醒只在锁屏/兜里被看到才有意义：锁屏必须可见
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
                 }
             )
         }
@@ -561,6 +595,9 @@ class SafeWalkNotificationManager(private val ctx: Context) {
 
         val b = baseBuilder(title, body, CHANNEL_NIGHT_TORCH)
             .setSmallIcon(android.R.drawable.ic_media_play)
+            // 【5.8.9】baseBuilder 默认给日常提醒套 SECRET，这条夜间手电要锁屏可见：
+            // 走路时手机多半锁着，锁屏看不到就等于没有开关入口。后设覆盖生效。
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(android.R.drawable.ic_media_play, btnText, pi)
             .setOngoing(true)
             .setAutoCancel(false)
@@ -577,6 +614,43 @@ class SafeWalkNotificationManager(private val ctx: Context) {
         val focusJson = FocusNotifyParam.json(title, body, "照明",
             actions = listOf(focusKey), hintAction = focusKey)
         notifyWithActions(ID_TORCH, b, focusJson, focusActions)
+    }
+
+    /**
+     * 【5.8.9】夜间手电筒 · 静置省电提醒（应用进程发）。
+     *
+     * 语义：手电开着、人长时间没动（默认 20 分钟）→ 提醒省电，按钮「关闭手电」。
+     * 与 [nightTorchNotice] 的区别：那条是「随小窗联动」的状态条；这条是用户
+     * 自己从控制中心/其它入口点亮手电后忘了关的兜底提醒，两个渠道互不影响。
+     *
+     * 落点仍是 [TorchActionActivity]（透明页）：夜间应用进程可能已被回收，
+     * 点击通知由系统强制拉起进程，保证 ACTION_APP_TORCH_OFF 一定被执行。
+     *
+     * 锁屏可见（渠道 + 单条双层 PUBLIC）：这条提醒的场景就是「手机放兜里/锁着屏
+     * 忘了关手电」，锁屏看不见等于没提醒——5.8.2 一刀切 SECRET 后用户反馈
+     * 「最近看不着了」。
+     */
+    fun torchIdleReminder() {
+        val offIntent = Intent(io.github.wumisc.safewalk.torch.ACTION_APP_TORCH_OFF).apply {
+            setClassName(APP_PKG, "$APP_PKG.TorchActionActivity")
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(SafeWalkPrefKey.EXTRA_BROADCAST_TOKEN, SafeWalkPrefKey.BROADCAST_TOKEN)
+        }
+        val offPi = PendingIntent.getActivity(ctx, 3, offIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+        val b = baseBuilder(
+            "手电筒已开启",
+            "已长时间静置，记得及时关闭手电节约电量",
+            CHANNEL_TORCH_IDLE
+        )
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setTimeoutAfter(60_000L)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "关闭手电", offPi)
+
+        notify(ID_TORCH_IDLE, b)
+        DiagLog.log("[notif] 夜间手电筒·静置提醒已发（渠道=$CHANNEL_TORCH_IDLE，锁屏可见，按钮=关闭手电）")
     }
 
     /**

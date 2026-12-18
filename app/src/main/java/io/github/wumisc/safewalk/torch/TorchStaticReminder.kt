@@ -27,7 +27,12 @@ class TorchStaticReminder(
      * 这样既不用再开一条独立的跨进程轮询，用户改完设置也能立刻生效。
      * 传 null 时退化为自己查 Provider（每 60 秒一次）。
      */
-    private val thresholdProvider: (() -> Long)? = null
+    private val thresholdProvider: (() -> Long)? = null,
+    /**
+     * 【5.8.9】提醒落点。Hook 端传「发广播委托应用进程发通知」；
+     * 不传时退回旧路径（用 SystemUI Context 直接 notify）——那条会被 ROM 压制。
+     */
+    private val onReminder: (() -> Unit)? = null
 ) : GaitStateCallback {
 
     /** 本轮「连续静置」的起点 */
@@ -145,7 +150,8 @@ class TorchStaticReminder(
     }
 
     private fun triggerReminder() {
-        torchNotificationManager.refreshNotification()
+        val fn = onReminder
+        if (fn != null) fn() else torchNotificationManager.refreshNotification()
     }
 
     /**

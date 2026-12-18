@@ -130,7 +130,10 @@ class TorchNotificationManager(private val context: Context) {
             .setCategory(Notification.CATEGORY_REMINDER)
             .setAutoCancel(true)
             .setContentIntent(openAppPi)
-            .setVisibility(NotificationCompat.VISIBILITY_SECRET)   // 【5.8.2】不上锁屏
+            // 【5.8.9】恢复锁屏可见（原 5.8.2 设 SECRET 导致夜间锁屏彻底看不见）
+            // 主路径已改为 Hook 委托应用进程的 SafeWalkNotificationManager#torchIdleReminder，
+            // 这里保留旧路径兜底。
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setTimeoutAfter(60 * 1000L)
 
         if (torchIsOn) {

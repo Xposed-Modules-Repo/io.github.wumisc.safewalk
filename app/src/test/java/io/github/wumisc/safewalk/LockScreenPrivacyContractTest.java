@@ -1,5 +1,6 @@
 package io.github.wumisc.safewalk;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -19,10 +20,14 @@ import org.junit.runners.JUnit4;
  * 【5.8.2】锁屏通知隐私 + 熄屏省电契约。
  *
  * <p>用户原话：「不要让通知在锁屏上显示，看着很头疼」。日常提醒（出行、行程结束、
- * 夜间照明、夜间手电、行走常驻）一律 {@code VISIBILITY_SECRET}：渠道级 + 单条级
- * 双层设置，因为个别 ROM 只认其中一层。
+ * 行走常驻）一律 {@code VISIBILITY_SECRET}：渠道级 + 单条级双层设置，因为个别 ROM
+ * 只认其中一层。
  *
- * <p>唯一例外是车祸预警：那是全屏急救卡，锁屏时必须能弹出来，刻意保持公开。
+ * <p>例外（锁屏必须可见）：
+ *   · 车祸预警：全屏急救卡，锁屏时必须能弹出来；
+ *   · 【5.8.9】夜间手电两条（夜间照明状态条、夜间手电筒静置省电提醒）：人夜里把手机
+ *     锁屏放兜里，锁屏看不见就等于没有开关/提醒入口——5.8.2 一刀切 SECRET 后
+ *     用户反馈「最近看不着了」。
  *
  * <p>省电侧锁两条：① 熄屏后通知守护从 60 秒放宽到 5 分钟；② 步数落盘前先比对
  * 三元组，值没变不写盘。
@@ -35,12 +40,25 @@ public class LockScreenPrivacyContractTest {
     @Test
     public void reminderChannelsAreSecretOnLockScreen() throws IOException {
         String src = read("app/src/main/java/io/github/wumisc/safewalk/SafeWalkNotificationManager.kt");
-        assertTrue("出行提醒 / 行程结束 / 夜间照明三个渠道都必须 SECRET",
-                count(src, SECRET) >= 4);   // 三个渠道 + baseBuilder 单条
-        assertFalse("提醒渠道不得残留 VISIBILITY_PUBLIC",
-                src.contains("VISIBILITY_PUBLIC"));
+        // 出行提醒 + 行程结束 两个渠道仍 SECRET；夜间照明/夜间手电筒渠道见下一条测试
+        assertEquals("只有出行提醒、行程结束两个渠道是锁屏 SECRET",
+                2, count(src, "lockscreenVisibility = android.app.Notification." + SECRET));
         assertTrue("单条通知也要锁一层（个别 ROM 只认通知对象）",
                 src.contains(".setVisibility(NotificationCompat." + SECRET + ")"));
+    }
+
+    @Test
+    public void torchNotificationsStayVisibleOnLockScreen() throws IOException {
+        // 【5.8.9】夜间手电两条通知（夜间照明状态条 + 手电筒静置提醒）必须锁屏可见
+        String src = read("app/src/main/java/io/github/wumisc/safewalk/SafeWalkNotificationManager.kt");
+        assertEquals("夜间照明、夜间手电筒两个渠道都必须锁屏 PUBLIC",
+                2, count(src, "lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC"));
+        assertTrue("夜间照明状态条单条必须 PUBLIC（覆盖 baseBuilder 的 SECRET）",
+                count(src, ".setVisibility(NotificationCompat.VISIBILITY_PUBLIC)") >= 2);
+        assertTrue("必须有应用进程发出的手电静置提醒",
+                src.contains("fun torchIdleReminder()"));
+        assertTrue("手电静置提醒必须走独立渠道",
+                src.contains("CHANNEL_TORCH_IDLE, \"SafeWalk夜间手电\""));
     }
 
     @Test
@@ -55,12 +73,14 @@ public class LockScreenPrivacyContractTest {
     }
 
     @Test
-    public void torchNotificationsAreSecretOnLockScreen() throws IOException {
+    public void legacyTorchChannelStaysVisibleOnLockScreen() throws IOException {
+        // Hook 侧旧路径（兜底）也必须锁屏可见；主路径已迁到应用进程 CHANNEL_TORCH_IDLE
         String channel = read("app/src/main/java/io/github/wumisc/safewalk/torch/TorchNotifyChannel.kt");
         String manager = read("app/src/main/java/io/github/wumisc/safewalk/torch/TorchNotificationManager.kt");
-        assertTrue("手电渠道 SECRET", channel.contains(SECRET));
-        assertFalse("手电渠道不得残留 PUBLIC", channel.contains("VISIBILITY_PUBLIC"));
-        assertTrue("手电通知单条 SECRET", manager.contains(SECRET));
+        assertTrue("旧手电渠道必须 PUBLIC", channel.contains("VISIBILITY_PUBLIC"));
+        assertFalse("旧手电渠道不得残留 SECRET", channel.contains(SECRET));
+        assertTrue("旧手电通知单条必须 PUBLIC", manager.contains("VISIBILITY_PUBLIC"));
+        assertFalse("旧手电通知不得残留 SECRET", manager.contains(SECRET));
     }
 
     @Test
