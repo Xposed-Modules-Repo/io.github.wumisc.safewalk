@@ -12,11 +12,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 【5.7.18 更新提示】查最新版，给两条下载路：123 云盘 / GitHub。
+ * 【5.7.18 更新提示】查最新版，给两条下载路：中国移动云盘 / GitHub。
  *
  * 为什么查 GitHub 接口而不是自建接口：正式版只发在
  * Xposed-Modules-Repo/io.github.wumisc.safewalk 的 Release 上，那里就是唯一权威版本号；
- * 具体下载走两条通道 —— 国内网络对 123 云盘更友好，GitHub 那条是原产地（含更新说明）。
+ * 具体下载走两条通道 —— 国内网络对中国移动云盘更友好，GitHub 那条是原产地（含更新说明）。
+ * 【5.8.10】123 云盘下架，备选通道整体换成中国移动云盘（分享页为前端渲染，不参与查版）。
  *
  * 三条硬约束：
  *  · 只读公开接口，不带任何本机信息（UA 只有版本号），失败一律静默，绝不弹错误；
@@ -43,8 +44,11 @@ object UpdateChecker {
     const val GITHUB_PAGE =
         "https://github.com/Xposed-Modules-Repo/io.github.wumisc.safewalk/releases/latest"
 
-    /** 123 云盘分享（作者账号固定目录，含全部历史包）。提取码在链接里，点开就能下 */
-    const val PAN123_PAGE = "https://1838528700.share.123pan.cn/123pan/UafYTd-BBXQv?pwd=9266#"
+    /** 中国移动云盘分享（固定目录 `GitHub项目/SafeWalk`，含全部正式包）。长期有效，提取码见 [MOBILE_CLOUD_PWD] */
+    const val MOBILE_CLOUD_PAGE = "https://yun.139.com/shareweb/#/w/i/2zwSnJBS0FE18"
+
+    /** 中国移动云盘提取码（分享时设为「自动填充」，链接仍可能要求手输） */
+    const val MOBILE_CLOUD_PWD = "sppv"
 
     /** 自动检查冷却：一天一次。装完新版本后当天不再弹 */
     const val CHECK_INTERVAL_MS = 24L * 3600_000L
@@ -141,19 +145,19 @@ object UpdateChecker {
     }
 
     /**
-     * 版本检查链：GitHub API → GitHub Atom（不限流）→ 123 云盘分享页。
+     * 版本检查链：GitHub API → GitHub Atom（不限流）。
      *
      * GitHub 是原产地（版本号最准）；api.github.com 在共享 IP 下会 403，
-     * 于是换同一个仓库的 Atom feed 再试一次；两者都打不开时退到 123 云盘扫包名
-     * —— 那里存的就是全部正式包，`SafeWalk_5.7.18-lx102_140.apk` 的尾巴就是 versionCode。
-     * 三条都不行就返回 null：宁可不提示，也不猜。
+     * 于是换同一个仓库的 Atom feed 再试一次。
+     * 【5.8.10】中国移动云盘分享页是前端渲染（数据走加密接口），抓 HTML 扫不到包名，
+     * 因此不再有第三条查版兜底；两条 GitHub 路都不通就返回 null：宁可不提示，也不猜。
      */
     private fun fetch(): Release? {
         fetchGithub()?.let { return it }
         DiagLog.log("[update] api.github.com 不可用，改走 Atom")
         fetchAtom()?.let { return it }
-        DiagLog.log("[update] GitHub 两路都不通，改走 123 云盘分享页")
-        return fetchPan123()
+        DiagLog.log("[update] GitHub 两路都不通，本次不查版本")
+        return null
     }
 
     /** 从 Atom feed 里取最新 tag（纯函数，可单测）：`releases/tag/140-5.7.18-lx102` */
@@ -170,32 +174,6 @@ object UpdateChecker {
         parseAtom(xml)
     } catch (t: Throwable) {
         DiagLog.log("[update] Atom 检查异常: ${t.javaClass.simpleName}")
-        null
-    }
-
-    /**
-     * 从 123 分享页 HTML 里扫最新包名（纯函数，可单测）。
-     *
-     * 取所有 `SafeWalk_<versionName>_<code>.apk` 里 code 最大的那个；
-     * 页面是前端渲染的，扫不到就返回 null（调用方静默）。
-     */
-    @JvmStatic
-    fun parsePan123(html: String): Release? {
-        val re = Regex("""SafeWalk_([0-9][0-9.]*-lx102)_(\d{2,4})\.apk""")
-        return re.findAll(html)
-            .mapNotNull { m ->
-                val name = m.groupValues[1]
-                val code = m.groupValues[2].toIntOrNull() ?: return@mapNotNull null
-                Release(code, name)
-            }
-            .maxByOrNull { it.versionCode }
-    }
-
-    private fun fetchPan123(): Release? = try {
-        val html = httpText(PAN123_PAGE) ?: return null
-        parsePan123(html)
-    } catch (t: Throwable) {
-        DiagLog.log("[update] 123 云盘检查异常: ${t.javaClass.simpleName}")
         null
     }
 
@@ -227,9 +205,9 @@ object UpdateChecker {
         null
     }
 
-    /** 打开 123 云盘分享页 */
+    /** 打开中国移动云盘分享页 */
     @JvmStatic
-    fun openPan123(ctx: Context) = open(ctx, PAN123_PAGE)
+    fun openMobileCloud(ctx: Context) = open(ctx, MOBILE_CLOUD_PAGE)
 
     /** 打开 GitHub 下载页 */
     @JvmStatic
@@ -261,11 +239,11 @@ object UpdateChecker {
                     "当前 $localCode，最新 ${rel.versionCode}。\n\n"
                         + "两个下载渠道：\n"
                         + "· GitHub：原产地，附带完整更新说明\n"
-                        + "· 123 云盘：GitHub 打不开时的备选，点开即可下载\n\n"
+                        + "· 中国移动云盘：GitHub 打不开时的备选，提取码 " + MOBILE_CLOUD_PWD + "\n\n"
                         + "APK 同签名，覆盖安装即可，设置与数据都保留。"
                 )
                 .setPositiveButton("GitHub") { _, _ -> openGithub(act) }
-                .setNeutralButton("123 云盘") { _, _ -> openPan123(act) }
+                .setNeutralButton("中国移动云盘") { _, _ -> openMobileCloud(act) }
                 .setNegativeButton("以后再说", null)
                 .show()
         } catch (_: Throwable) {

@@ -426,9 +426,9 @@ public class LeftDefaultFacingContractTest {
     /** L5 意图：版本升到 86/5.5.1，旧号 85/5.5.0 清干净。 */
     @Test
     public void l5_versionIs81Build5416NoOldNumbers() {
-        assertTrue("L5 build.gradle 须含 versionCode 161", gradleSrc.contains("versionCode 161"));
-        assertTrue("L5 build.gradle 须含 versionName \"5.8.9-lx117\"",
-                gradleSrc.contains("versionName \"5.8.9-lx117\""));
+        assertTrue("L5 build.gradle 须含 versionCode 162", gradleSrc.contains("versionCode 162"));
+        assertTrue("L5 build.gradle 须含 versionName \"5.8.10-lx118\"",
+                gradleSrc.contains("versionName \"5.8.10-lx118\""));
         assertFalse("L5 须已无 versionCode 85", gradleSrc.contains("versionCode 85"));
         assertFalse("L5 须已无 5.5.0", gradleSrc.contains("5.5.0"));
     }

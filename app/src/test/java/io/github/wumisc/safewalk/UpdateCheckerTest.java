@@ -23,7 +23,7 @@ import org.junit.Test;
  * ① tag `140-5.7.18-lx102` 必须解析成 140，老式 tag（`5.6.15`）一律解析失败 ——
  *    宁可不提示，也不提示一个错的版本；
  * ② 只有远端严格大于本机才提示；
- * ③ 关于页有「检查更新」这一行，两条下载通道（123 云盘 / GitHub）都写在代码里。
+ * ③ 关于页有「检查更新」这一行，两条下载通道（中国移动云盘 / GitHub）都写在代码里。
  */
 public class UpdateCheckerTest {
 
@@ -78,17 +78,6 @@ public class UpdateCheckerTest {
     }
 
     @Test
-    public void pan123PageScanPicksHighestCode() {
-        // 123 分享页扫文件名：取 code 最大的那个；扫不到就是 null
-        String html = "<a>SafeWalk_5.7.18-lx102_140.apk</a><a>SafeWalk_5.7.17-lx102_139.apk</a>";
-        UpdateChecker.Release r = UpdateChecker.parsePan123(html);
-        assertNotNull(r);
-        assertEquals(140, r.getVersionCode());
-        assertEquals("5.7.18-lx102", r.getVersionName());
-        assertNull("页面里没有包名就当没查到", UpdateChecker.parsePan123("<div>空</div>"));
-    }
-
-    @Test
     public void atomFeedScanPicksLatestTag() {
         String xml = "<entry><link href=\"https://github.com/X/X/releases/tag/140-5.7.18-lx102\"/></entry>"
                 + "<entry><link href=\"https://github.com/X/X/releases/tag/v5.5.0\"/></entry>";
@@ -100,19 +89,19 @@ public class UpdateCheckerTest {
     }
 
     @Test
-    public void checkOrderIsGithubThenPan123() throws IOException {
+    public void checkChainIsGithubApiThenAtom() throws IOException {
         String checker = read("src/main/java/io/github/wumisc/safewalk/UpdateChecker.kt");
         int gh = checker.indexOf("private fun fetchGithub()");
-        int pan = checker.indexOf("private fun fetchPan123()");
+        int atom = checker.indexOf("private fun fetchAtom()");
         int chain = checker.indexOf("fetchGithub()?.let { return it }");
         assertTrue("必须有 GitHub 查版函数", gh > 0);
-        assertTrue("必须有 123 云盘备选查版函数", pan > 0);
-        assertTrue("检查链必须先 GitHub", chain > 0 && chain < pan);
+        assertTrue("必须有 Atom 备选查版函数", atom > 0);
+        assertTrue("检查链必须先 GitHub", chain > 0 && chain < atom);
         assertTrue("api 失败先换 Atom（不限流）",
                 checker.contains("fetchAtom()?.let { return it }") && checker.contains("releases.atom"));
-        assertTrue("两条 GitHub 路都不通才落到 123", checker.contains("return fetchPan123()"));
+        assertFalse("不应再有 123 云盘查版残留", checker.contains("fetchPan123") || checker.contains("parsePan123"));
         assertTrue("弹窗两个渠道都列出",
-                checker.contains("setPositiveButton(\"GitHub\"") && checker.contains("setNeutralButton(\"123 云盘\""));
+                checker.contains("setPositiveButton(\"GitHub\"") && checker.contains("setNeutralButton(\"中国移动云盘\""));
     }
 
     @Test
@@ -128,12 +117,13 @@ public class UpdateCheckerTest {
     @Test
     public void twoDownloadChannelsAreBothWired() throws IOException {
         String checker = read("src/main/java/io/github/wumisc/safewalk/UpdateChecker.kt");
-        assertTrue("必须有 123 云盘分享地址", checker.contains("share.123pan.cn"));
-        assertTrue("必须带提取码参数 pwd", checker.contains("pwd=9266"));
+        assertTrue("必须有中国移动云盘分享地址", checker.contains("yun.139.com/shareweb/#/w/i/2zwSnJBS0FE18"));
+        assertTrue("必须带提取码常量 sppv", checker.contains("MOBILE_CLOUD_PWD = \"sppv\""));
+        assertFalse("不能再残留 123 云盘链接", checker.contains("123pan.cn"));
         assertTrue("必须有 GitHub 最新版接口",
                 checker.contains("api.github.com/repos/Xposed-Modules-Repo/io.github.wumisc.safewalk/releases/latest"));
         assertTrue("两个按钮都必须接上打开动作",
-                checker.contains("openPan123") && checker.contains("openGithub"));
+                checker.contains("openMobileCloud") && checker.contains("openGithub"));
     }
 
     @Test

@@ -650,7 +650,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     /**
      * 【5.7.18 更新提示】关于页「检查更新」一行 + 启动时静默检查。
      *
-     * 两条下载通道（123 云盘 / GitHub）由 [UpdateChecker.showPrompt] 提供；
+     * 两条下载通道（中国移动云盘 / GitHub）由 [UpdateChecker.showPrompt] 提供；
      * 这里只管三件事：把结果写到右侧小字、手动检查时强制联网、自动检查只提示不打扰。
      */
     private void setupUpdateCheck() {
