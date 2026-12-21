@@ -30,15 +30,17 @@ import kotlin.math.sqrt
  *
  * | 结论 | 判据 | 对步态的作用 |
  * |---|---|---|
- * | [Verdict.VEHICLE] | 瞬时速度 ≥8m/s，或 1 分钟内行程 ≥800m | **否决**：驾驶/乘车一律不弹 |
+ * | [Verdict.VEHICLE] | 瞬时速度 ≥4.5m/s，或 120s 窗口净位移 ≥150m 且均速 ≥3m/s | **否决**：驾驶/乘车一律不弹 |
  * | [Verdict.STILL] | 6 分钟以上所有定位点都在 30m 半径内 | **平放时否决**：床上/沙发刷视频 |
  * | [Verdict.WALKING] | 2 分钟内实际移动 ≥20m，且平均速度 ≤3m/s | **平放时放行**：补上缺陷 A 的出路 |
  * | [Verdict.UNKNOWN] | 样本不足 / 精度差 / 无定位权限 | **不影响**：退回 5.5.1 的纯波形判据 |
  *
  * ## 为什么阈值选这些
  *
- * - **8m/s = 28.8km/h**：市区堵车都到不了，只有真在车上才会持续到这个速度。
- *   步行 1.2~1.5m/s、跑步 3~5m/s、骑车 5~7m/s，都低于它。
+ * - **4.5m/s ≈ 16.2km/h 瞬时 / 3m/s ≈ 10.8km/h 均速（120s 窗口）**：市区公交
+ *   走走停停平均 15~25km/h，原阈值 8m/s（28.8km/h）与 800m/60s（48km/h）在公交上
+ *   几乎永不触发。步行 1.2~2m/s、快走 ≤2.5m/s 远低于它。
+ * - **150m 净位移下限**：过滤原地 GPS 漂移，又不至于挡住公交 60s 一次的定位回调。
  * - **30m 半径**：室外 GPS 静态漂移典型 5~15m，30m 留了两倍余量；而走出一个
  *   房间/一段人行道必然超过它，所以「真的没在移动」这件事判得干净。
  * - **6 分钟**：床上刷视频的典型停留远长于它；而正常走路不会 6 分钟原地打转。
@@ -68,14 +70,41 @@ object MotionContext {
     /** 保留多长时间内的定位点（12 分钟够判「6 分钟没动」） */
     const val RETAIN_MS = 12 * 60_000L
 
-    /** 车速下限（m/s）。28.8km/h，步行/跑步/骑车都达不到 */
-    const val VEHICLE_SPEED_MPS = 8.0
+    /**
+     * 瞬时车速下限（m/s）。4.5m/s ≈ 16.2km/h。
+     *
+     * 【5.8.11-lx119】原为 8m/s（28.8km/h），是按「高速/快速路」定的，结果市区公交
+     * 走走停停平均只有 15~25km/h，瞬时速度经常压在 8m/s 以下 —— 车上颠簸误弹
+     * 预览时这条判据几乎从不命中。步行（1.2~2m/s）快走（≤2.5m/s）都远低于它；
+     * 4m/s 的自行车/电驴本身也不该弹「行走模式」。
+     */
+    const val VEHICLE_SPEED_MPS = 4.5
 
-    /** 用车速判车的观察窗口 */
-    const val VEHICLE_SPAN_MS = 60_000L
+    /**
+     * 用车速判车的观察窗口。
+     *
+     * 【5.8.11-lx119】原为 60s：定位回调本身就是「60s / 150m」，窗口卡在 60s 时
+     * 两次回调稍隔久一点（61s）窗口里就只剩 1 个点，行程判据直接失效。放宽到
+     * 120s 保证稳定覆盖相邻两次回调。
+     */
+    const val VEHICLE_SPAN_MS = 120_000L
 
-    /** 窗口内行程超过这个米数也判车（应对 `getSpeed()` 恒为 0 的网络定位） */
-    const val VEHICLE_TRIP_M = 800.0
+    /**
+     * 窗口内均速达到多少判车（m/s）。3m/s ≈ 10.8km/h。
+     *
+     * 公交慢行/堵车蠕行也在 10~15km/h；快走 2.2m/s、跑步 ~3m/s 会落入此档，
+     * 但跑步/骑行同样不该自动弹「行走模式」预览，归到 VEHICLE 是安全侧。
+     */
+    const val VEHICLE_AVG_SPEED_MPS = 3.0
+
+    /**
+     * 窗口内净位移至少要这么多米才参与「均速判车」。
+     *
+     * 定位漂移是原地前后晃，不产生净位移；150m 低于公交一个 60s 回调周期内的
+     * 实际位移（20km/h → 333m），又高于步行 120s 的极限（~264m 只在均速 >3m/s
+     * 时才够，而那已经被均速判据挡住）。
+     */
+    const val VEHICLE_MIN_TRIP_M = 150.0
 
     /** 步行判据：2 分钟内实际移动至少这么多米 */
     const val WALK_TRIP_M = 20.0
@@ -136,15 +165,20 @@ object MotionContext {
         val span = newest.ts - oldest.ts
         if (span < 20_000L) return Verdict.UNKNOWN
 
-        // ① 车载：先看「现在这一刻的速度」，再兜底看一分钟内的行程。
+        // ① 车载：先看「现在这一刻的速度」，再兜底看窗口内的净位移均速。
         // 顺序很重要 —— 车刚停下的几秒里瞬时速度为 0，但一分钟行程仍然巨大。
+        // 【5.8.11-lx119】网络定位的 getSpeed() 经常恒为 0 或不可靠，所以不能只靠
+        // 瞬时速度；行程判据从「60s 内 ≥800m（48km/h）」改为「120s 窗口内
+        // 净位移 ≥150m 且均速 ≥3m/s（10.8km/h）」，市区公交 15~25km/h 才拦得住。
         if (newest.speedMps > 0f && newest.speedMps >= VEHICLE_SPEED_MPS) return Verdict.VEHICLE
         val vehicleWindow = usable.filter { newest.ts - it.ts <= VEHICLE_SPAN_MS }
         if (vehicleWindow.size >= 2) {
             val winSpan = newest.ts - vehicleWindow[0].ts
-            if (winSpan >= VEHICLE_SPAN_MS / 2) {
+            if (winSpan >= VEHICLE_SPAN_MS / 4) {
                 val trip = netDisplacement(vehicleWindow)
-                if (trip >= VEHICLE_TRIP_M) return Verdict.VEHICLE
+                val avgSpeed = trip / (winSpan / 1000.0)
+                if (trip >= VEHICLE_MIN_TRIP_M &&
+                    avgSpeed >= VEHICLE_AVG_SPEED_MPS) return Verdict.VEHICLE
             }
         }
 

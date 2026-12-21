@@ -105,6 +105,22 @@ public class StepHealthPolicyTest {
                 StepHealthPolicy.canVeto(StepHealthPolicy.Channel.STALE, 0, 2));
     }
 
+    // ---------- 降级兜底许可（5.8.11-lx119 公交误触） ----------
+
+    @Test
+    public void accelFallbackAllowedOnlyWhenNoChannelOrGpsWalking() {
+        assertTrue("无传感器 → 保持纯加速度",
+                StepHealthPolicy.accelFallbackAllowed(StepHealthPolicy.Channel.NONE, false));
+        assertTrue("权限被拒 → 保持纯加速度",
+                StepHealthPolicy.accelFallbackAllowed(StepHealthPolicy.Channel.DENIED, false));
+        assertTrue("STALE 但有定位证明在走 → 允许兜底",
+                StepHealthPolicy.accelFallbackAllowed(StepHealthPolicy.Channel.STALE, true));
+        assertFalse("STALE 且没有位移证据（坐在公交上）→ 不允许纯加速度兜底",
+                StepHealthPolicy.accelFallbackAllowed(StepHealthPolicy.Channel.STALE, false));
+        assertFalse("LIVE 走硬件计步判定，不走兜底",
+                StepHealthPolicy.accelFallbackAllowed(StepHealthPolicy.Channel.LIVE, true));
+    }
+
     @Test
     public void describeCoversAllChannels() {
         for (StepHealthPolicy.Channel c : StepHealthPolicy.Channel.values()) {

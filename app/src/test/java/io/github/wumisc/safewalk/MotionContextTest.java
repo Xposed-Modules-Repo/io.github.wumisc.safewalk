@@ -95,11 +95,84 @@ public class MotionContextTest {
         assertEquals(MotionContext.Verdict.UNKNOWN, MotionContext.verdict(l, endOf(l)));
     }
 
-    /** 骑车 4m/s：超过步行速度上限，不当作走路（避免「骑车自动弹」） */
+    /**
+     * 骑车 4m/s：超过步行速度上限，不当作走路（避免「骑车自动弹」）。
+     * 【5.8.11-lx119】此前只判 UNKNOWN；现在 120s 窗口均速 ≥3m/s 且净位移
+     * ≥150m 会直接归为 VEHICLE（同样否决激活），语义更准确。
+     */
     @Test
     public void cyclingIsNotWalking() {
         List<MotionContext.Fix> l = move(120, 4.0);
-        assertEquals(MotionContext.Verdict.UNKNOWN, MotionContext.verdict(l, endOf(l)));
+        MotionContext.Verdict v = MotionContext.verdict(l, endOf(l));
+        assertEquals(MotionContext.Verdict.VEHICLE, v);
+        assertFalse("骑车不应支撑平放走路", MotionContext.allowsFlatWalking(v));
+        assertTrue("骑车同样不自动弹预览", MotionContext.vetoesActivation(v));
+    }
+
+    // ---------- 公交误触回归（5.8.11-lx119） ----------
+
+    /**
+     * 公交 20km/h、网络定位 60 秒一个点、getSpeed() 恒为 0、精度 40m：
+     * 旧阈值（瞬时 8m/s 或 60s 内 800m）永远判不出车，必须判 VEHICLE。
+     */
+    @Test
+    public void cityBusAt20kphWithSparseNetworkFixesIsVehicle() {
+        List<MotionContext.Fix> l = new ArrayList<>();
+        double speedMps = 20_000.0 / 3600.0;   // 5.56 m/s
+        for (int i = 0; i <= 3; i++) {
+            l.add(fix(i * 60_000L, i * 60 * speedMps, 0f, 40f));
+        }
+        MotionContext.Verdict v = MotionContext.verdict(l, endOf(l));
+        assertEquals(MotionContext.Verdict.VEHICLE, v);
+    }
+
+    /**
+     * 两次回调相隔 61 秒（略超旧的 60s 窗口）：旧实现窗口里只剩 1 个点，
+     * 行程判据直接失效；120s 窗口必须仍能覆盖相邻两个点判出 VEHICLE。
+     */
+    @Test
+    public void busWith61SecondFixGapIsStillVehicle() {
+        List<MotionContext.Fix> l = new ArrayList<>();
+        double speedMps = 5.0;
+        l.add(fix(1_000L, 0.0, 0f, 35f));
+        l.add(fix(62_000L, 61 * speedMps, 0f, 35f));
+        l.add(fix(123_000L, 122 * speedMps, 0f, 35f));
+        assertEquals(MotionContext.Verdict.VEHICLE, MotionContext.verdict(l, 123_000L));
+    }
+
+    /** 市区公交走走停停平均 12km/h（3.33m/s）：仍要判 VEHICLE */
+    @Test
+    public void slowCityBusStopAndGoIsVehicle() {
+        List<MotionContext.Fix> l = new ArrayList<>();
+        double speedMps = 12_000.0 / 3600.0;
+        for (int i = 0; i <= 4; i++) {
+            l.add(fix(i * 60_000L, i * 60 * speedMps, 0f, 45f));
+        }
+        assertEquals(MotionContext.Verdict.VEHICLE, MotionContext.verdict(l, endOf(l)));
+    }
+
+    /** 快走 2.2m/s（60s 一个点、精度 30m）：不能因为收紧车载判据被误判成车 */
+    @Test
+    public void briskWalkIsNotVehicle() {
+        List<MotionContext.Fix> l = new ArrayList<>();
+        for (int i = 0; i <= 3; i++) {
+            l.add(fix(i * 60_000L, i * 60 * 2.2, 0f, 30f));
+        }
+        MotionContext.Verdict v = MotionContext.verdict(l, endOf(l));
+        assertTrue("快走不能判成车，实际 " + v, v != MotionContext.Verdict.VEHICLE);
+        assertEquals(MotionContext.Verdict.WALKING, v);
+    }
+
+    /** 原地 GPS 漂移 ±50m（每 60s 一个点）：净位移小于 150m，不能判成车 */
+    @Test
+    public void gpsJitterIsNotVehicle() {
+        List<MotionContext.Fix> l = new ArrayList<>();
+        for (int i = 0; i <= 5; i++) {
+            double jitter = (i % 2 == 0) ? 50.0 : -50.0;
+            l.add(fix(i * 60_000L, jitter, 0f, 25f));
+        }
+        MotionContext.Verdict v = MotionContext.verdict(l, endOf(l));
+        assertTrue("原地漂移不能判成车，实际 " + v, v != MotionContext.Verdict.VEHICLE);
     }
 
     // ---------- 开车 / 坐车 ----------

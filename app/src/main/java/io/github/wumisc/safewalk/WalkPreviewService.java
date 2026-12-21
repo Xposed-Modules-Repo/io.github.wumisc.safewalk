@@ -1687,7 +1687,8 @@ public final class WalkPreviewService extends Service {
                 // 车载硬否决：在驾驶/乘车时波形再像走路也不能弹。
                 // 放在 credible 之后是为了让上面的分支保持「证据判断」的单一语义，
                 // 由这一条统一收口。
-                if (MotionContext.vetoesActivation(motion)) {
+                boolean vehicleVeto = MotionContext.vetoesActivation(motion);
+                if (vehicleVeto) {
                     if (credible) {
                         DiagLog.logThrottled("gait.motion", "vehicle",
                                 "[MOTION] ⛔ 判定在车上（" + MotionContext.describe(motion)
@@ -1699,7 +1700,14 @@ public final class WalkPreviewService extends Service {
                 }
                 boolean countReached = credible
                         && gait.confirmedStepCount() >= gait.getConfirmSteps();
-                boolean qualified = stepTick || countReached;
+                // 【5.8.11-lx119 · 修公交误触】旧代码 `qualified = stepTick || countReached`
+                // 与下面 ACTIVE 判定都只看 stepTick：车载否决只把 credible 置 false，
+                // 拦住了 countReached，却拦不住「单帧 stepTick」——进 ACTIVE 后
+                // hardwareStepConfirm() 的 LIVE 分支又完全不看 MotionContext，
+                // 于是车上只要硬件计步器前 60s 内凑到 8 步 + 一帧加速度合格步
+                // 照样激活（日志里刚打完 [MOTION] 抑制激活，紧接着 [ACTIVE] 激活）。
+                // 现在车载否决对两条路径统一收口，且车上帧不刷新连续步流计时。
+                boolean qualified = !vehicleVeto && (stepTick || countReached);
 
                 // ==== [SPAN] 最小连续跨度校验（5.5.0 加固：数量之外再看时长）====
                 // 「连续 8 步」若发生在 3 秒内，说明是短促抖动而不是走路：
@@ -1753,7 +1761,8 @@ public final class WalkPreviewService extends Service {
                 lastGuardCountSnapshot = guardCnt;
 
                 // ==== [ACTIVE] 激活判定（每次判定都留痕，区分卡在哪道闸）====
-                if (!gaitWalking && (stepTick || countReached)) {
+                // 【5.8.11-lx119】车载否决在这里再收口一次：单帧 stepTick 也必须先过它。
+                if (!gaitWalking && !vehicleVeto && (stepTick || countReached)) {
                     boolean hw = hardwareStepConfirm();
                     boolean cool = shouldShowNow();
                     if (hw && cool) {
@@ -2230,8 +2239,34 @@ public final class WalkPreviewService extends Service {
     private boolean hardwareStepConfirm() {
         StepHealthPolicy.Channel channel = stepChannel();
 
-        // 非 LIVE 一律降级：把「信号不可用」当成「没走路」正是 5.1.0 的死锁来源
+        // 【5.8.11-lx119 · 修公交误触】车载硬否决在这里统一生效：
+        // LIVE 分支以前完全不看 MotionContext，导致「定位已判定在车上」时
+        // 硬件步数 + 单帧 stepTick 仍能激活（见 startGait 里的说明）。
+        MotionContext.Verdict mv = MotionContext.verdictNow();
+        if (MotionContext.vetoesActivation(mv)) {
+            DiagLog.logThrottled("gait.motion", "vehicle-hw",
+                    "[MOTION] ⛔ 判定在车上（" + MotionContext.describe(mv)
+                            + "）→ 硬件计步确认直接否决 | 通道=" + channel.name()
+                            + " 窗口步数=" + stepCountInWindow(StepHealthPolicy.MAX_WINDOW_MS),
+                    3_000L, 30_000L);
+            return false;
+        }
+
+        // 非 LIVE 一律降级：把「信号不可用」当成「没走路」正是 5.1.0 的死锁来源。
+        // 但 STALE 不再无条件降级，见 StepHealthPolicy.accelFallbackAllowed：
+        // 计步器静默 >45s 正是乘客坐在公交上没走路的典型状态，没有位移证据时
+        // 不允许纯加速度兜底，否则车上颠簸十几秒就被判成走路。
         if (channel != StepHealthPolicy.Channel.LIVE) {
+            boolean walkingByGps = MotionContext.allowsFlatWalking(mv);
+            if (!StepHealthPolicy.accelFallbackAllowed(channel, walkingByGps)) {
+                DiagLog.logThrottled("gait.stale", "stale-" + mv,
+                        "[gait] ⛔ 计步通道 " + channel.name()
+                                + "（超 " + (StepHealthPolicy.STALE_AFTER_MS / 1000)
+                                + "s 无回调）且无步行位移证据（" + MotionContext.describe(mv)
+                                + "）→ 不启用纯加速度兜底，抑制激活 | 防乘车颠簸误触",
+                        3_000L, 30_000L);
+                return false;
+            }
             logChannelOnce(channel);
             return accelOnlyConfirm();
         }

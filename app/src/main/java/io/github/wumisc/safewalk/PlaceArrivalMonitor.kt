@@ -59,6 +59,16 @@ object PlaceArrivalMonitor {
     private var lm: LocationManager? = null
     private var listener: LocationListener? = null
 
+    /**
+     * 【5.8.11-lx119】仅用于给 [MotionContext] 喂高精度定位的 GPS 监听。
+     *
+     * 到达提醒主通道优先 NETWORK（室内可用），但网络定位坐标误差常在 60m 以上、
+     * getSpeed() 还经常是 0，[MotionContext] 把这些点当垃圾丢掉后车载否决就瞎了。
+     * 这里在 GPS 可用时用同一组低频参数（60s/150m）顺带收 GPS 点，只喂 MotionContext，
+     * 不参与到达判定，也不新增权限；不新增唤醒频率，与主通道完全同参。
+     */
+    private var motionListener: LocationListener? = null
+
     @Volatile
     private var running = false
 
@@ -165,15 +175,44 @@ object PlaceArrivalMonitor {
 
         try {
             m.requestLocationUpdates(provider, MIN_INTERVAL_MS, MIN_DISTANCE_M, l, Looper.getMainLooper())
+            // 主通道不是 GPS 时，另挂一个只喂 MotionContext 的 GPS 监听（同参低频）
+            if (provider != LocationManager.GPS_PROVIDER &&
+                m.isProviderEnabled(LocationManager.GPS_PROVIDER)
+            ) {
+                val ml = object : LocationListener {
+                    override fun onLocationChanged(location: Location) {
+                        feedMotion(location)
+                    }
+                    override fun onProviderEnabled(provider: String) {}
+                    override fun onProviderDisabled(provider: String) {}
+                    @Deprecated("Deprecated in Java")
+                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                }
+                try {
+                    m.requestLocationUpdates(
+                        LocationManager.GPS_PROVIDER, MIN_INTERVAL_MS, MIN_DISTANCE_M, ml, Looper.getMainLooper()
+                    )
+                    motionListener = ml
+                } catch (_: Throwable) {
+                    motionListener = null
+                }
+            }
             appCtx = c
             lm = m
             listener = l
             running = true
             DiagLog.log("[place] 到达提醒已启动 | provider=$provider"
+                    + (if (motionListener != null) " + GPS(仅位移证据)" else "")
                     + " 间隔=${MIN_INTERVAL_MS / 1000}s/${MIN_DISTANCE_M.toInt()}m")
             // 打开 App 时先用最后已知位置判一次，不必等满 60 秒
             try {
                 m.getLastKnownLocation(provider)?.let { onLocation(it) }
+            } catch (_: Throwable) {
+            }
+            try {
+                if (motionListener != null) {
+                    m.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { feedMotion(it) }
+                }
             } catch (_: Throwable) {
             }
         } catch (t: Throwable) {
@@ -189,7 +228,12 @@ object PlaceArrivalMonitor {
             listener?.let { lm?.removeUpdates(it) }
         } catch (_: Throwable) {
         }
+        try {
+            motionListener?.let { lm?.removeUpdates(it) }
+        } catch (_: Throwable) {
+        }
         listener = null
+        motionListener = null
         lm = null
         judge.reset()
         // 缓存一并作废：下次启动的第一个点必须重新确认地址
@@ -224,11 +268,11 @@ object PlaceArrivalMonitor {
         }
     }
 
-    private fun onLocation(loc: Location) {
-        // 【5.6.0 位移证据】这条定位流本来就开着（到达提醒 60s/150m），
-        // 顺手把每个点喂给 MotionContext：步态判定用它区分「真走路 / 原地不动 / 在车上」。
-        // 刻意放在 busy 检查之前 —— 判定线程忙不忙与「这个点算不算证据」无关。
-        // 不新增 provider、不新增唤醒，纯计算，旅途中零额外耗电。
+    /**
+     * 【5.6.0 位移证据】把定位点喂给 MotionContext：步态判定用它区分
+     * 「真走路 / 原地不动 / 在车上」。纯计算，不落盘不上报。
+     */
+    private fun feedMotion(loc: Location) {
         try {
             MotionContext.tracker.feed(
                 MotionContext.Fix(
@@ -239,6 +283,11 @@ object PlaceArrivalMonitor {
         } catch (_: Throwable) {
             // 个别 ROM 的 Location 字段可能抛异常，证据链断了也不能影响到达提醒
         }
+    }
+
+    private fun onLocation(loc: Location) {
+        // 刻意放在 busy 检查之前 —— 判定线程忙不忙与「这个点算不算证据」无关。
+        feedMotion(loc)
         if (busy) return
         val c = appCtx ?: return
         busy = true

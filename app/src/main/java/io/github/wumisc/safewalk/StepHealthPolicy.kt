@@ -129,6 +129,28 @@ object StepHealthPolicy {
         return channel == Channel.LIVE && stepsInWindow < minSteps
     }
 
+    /**
+     * 通道降级时能否直接走「纯加速度」判定。
+     *
+     * 【5.8.11-lx119 · 修公交误触】旧逻辑把 STALE 与 NONE/DENIED 一视同仁，
+     * 直接落到纯加速度；可「坐着/坐着公交没走路」恰恰就是计步器静默 >45s 的
+     * 最常见场景 —— 乘客在公交上颠簸十几秒，计步通道 STALE，纯加速度
+     * [WalkConfirmPolicy] 一放行就误弹预览。
+     *
+     * 现在：
+     *  · NONE / DENIED：传感器或权限确实没有，只能靠纯加速度（保持原行为）；
+     *  · STALE：计步器本来在线，只是最近没报步 —— 必须另有「定位证明真在走」
+     *    这条独立证据才允许纯加速度兜底；没有位移证据就宁可不动（下一帧硬件
+     *    回调一到通道恢复 LIVE，真走路最多晚几秒激活，不会死锁）。
+     *  · LIVE：走硬件计步判定，本方法不适用。
+     */
+    @JvmStatic
+    fun accelFallbackAllowed(channel: Channel, motionWalking: Boolean): Boolean = when (channel) {
+        Channel.NONE, Channel.DENIED -> true
+        Channel.STALE -> motionWalking
+        Channel.LIVE -> false
+    }
+
     /** 给日志用的一句话说明，避免用户看到「0 步」就以为是自己没走 */
     @JvmStatic
     fun describe(channel: Channel): String = when (channel) {
