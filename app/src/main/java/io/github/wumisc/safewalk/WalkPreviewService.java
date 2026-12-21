@@ -1,5 +1,6 @@
 package io.github.wumisc.safewalk;
 
+import android.Manifest;
 import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.PendingIntent;
@@ -16,7 +17,11 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.content.pm.PackageManager;
+import android.location.Location;
+import android.location.LocationManager;
 import android.os.Build;
+import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -317,6 +322,16 @@ public final class WalkPreviewService extends Service {
     private static final int AUTO_SHOW_SAFETY_MIN_STEPS = 6;
     /** 本次自动显示的时刻，用于「显示驻留」判定（见 [StaticStopPolicy]） */
     private long gaitShowTs = 0L;
+
+    // ===== 【5.8.13-lx121】激活前「上车核验」状态（见 VehicleProbePolicy） =====
+    /** 单次实时定位核验是否正在进行（防止每个传感器帧重复发请求） */
+    private boolean vehicleProbePending = false;
+    /** 核验代数：取消/超时/新请求时自增，回调里用来丢弃过期结果 */
+    private int vehicleProbeToken = 0;
+    /** 正在等待的可取消信号（停服务 / 切模式 / 销毁时取消） */
+    private CancellationSignal vehicleProbeCancel = null;
+    /** 核验命中车载后的压制截止时刻（elapsedRealtime） */
+    private long vehicleVetoHoldUntil = 0L;
     private final Handler gaitHandler = new Handler(Looper.getMainLooper());
     /**
      * 静置巡检：自动模式下超过 [GAIT_STATIC_MS] 无新步 → 判停 → 收起预览。
@@ -340,7 +355,14 @@ public final class WalkPreviewService extends Service {
             // lastStepTs 会让这里在刚拉起几秒就判「静置超时」把预览收掉
             // （真机 19:06:49 复活 → 19:06:57 收起，只隔 8 秒）。
             // 判定交给 StaticStopPolicy（纯逻辑、有单测），旧时间戳作废 + 30s 宽限。
-            if (gaitListener != null
+            // 【5.8.13-lx121】显示期间一旦定位结论变成「在车上」，立即按确认停下收起：
+            // 就算前面某一步抢在车载证据到达前误弹了，上车后 1~3 秒内也会自动关掉。
+            MotionContext.Verdict tickMotion = MotionContext.verdictNow();
+            if (gaitWalking
+                    && SafePrefs.getBool(sp, SafeWalkPrefKey.rearCamAuto, false)
+                    && MotionContext.vetoesActivation(tickMotion)) {
+                onStopConfirmed(now, "车载否决收起（" + MotionContext.describe(tickMotion) + "）", stopMs);
+            } else if (gaitListener != null
                     && SafePrefs.getBool(sp, SafeWalkPrefKey.rearCamAuto, false)
                     && StaticStopPolicy.shouldStop(lastStepTs, sessionStartTs, now, stopMs,
                             StaticStopPolicy.SESSION_GRACE_MS, gaitShowTs,
@@ -1609,6 +1631,8 @@ public final class WalkPreviewService extends Service {
         walkingStreakStartTs = 0L;
         lastGuardCountSnapshot = 0;
         accelFallbackLogged = false;
+        cancelVehicleProbe();
+        vehicleVetoHoldUntil = 0L;
         // 新的一段监听：清掉节流状态，第一条诊断立刻可见
         DiagLog.resetThrottle("gait.hw");
         DiagLog.resetThrottle("gait.accel");
@@ -1767,22 +1791,15 @@ public final class WalkPreviewService extends Service {
                 // 只要「一帧加速度合格峰 + 窗口内 8 个硬件步」就放行，公交上颠一下
                 // 出个单峰、计步器再把颠簸记成碎步就能弹预览。真走路攒满 8 步约 4~10s，
                 // 达标帧本身也满足 countReached，不会漏激活。
-                if (!gaitWalking && !vehicleVeto && countReached) {
+                // 【5.8.13-lx121 · 深度优化】本地判据全过之后不再直接显示，先过
+                // 「上车核验」：定位结论新鲜且为 WALKING 才免核验；否则亮屏态下
+                // 单次实时定位复核这一刻的车速/位移（详见 VehicleProbePolicy）。
+                if (!gaitWalking && !vehicleVeto && countReached
+                        && SystemClock.elapsedRealtime() >= vehicleVetoHoldUntil) {
                     boolean hw = hardwareStepConfirm();
                     boolean cool = shouldShowNow();
                     if (hw && cool) {
-                        lastStepTs = now;
-                        gaitWalking = true;
-                        // 记录本次自动显示的时刻：StaticStopPolicy 用它做「显示驻留」，
-                        // 保证误判弹出的小窗不会在 12 秒内一闪就消失
-                        gaitShowTs = now;
-                        DiagLog.log("[ACTIVE] ✅ 激活行走模式 | 触发源="
-                                + "累计合格步达标(姿态/节律闸门已放行)"
-                                + " 累计=" + gait.confirmedStepCount() + "/"
-                                + gait.getConfirmSteps() + " 姿态=" + attitude
-                                + " 位移=" + motion + " 通道=" + stepChannel().name()
-                                + " 硬件确认=过 冷却=过 → 显示预览");
-                        evaluateShow();
+                        beginVerifiedActivation(now, attitude, motion);
                     } else {
                         DiagLog.logThrottled("gait.active",
                                 "hw=" + hw + ",cool=" + cool + ",ch=" + stepChannel(),
@@ -1833,6 +1850,19 @@ public final class WalkPreviewService extends Service {
         gaitShowTs = 0L;
         walkingStreakStartTs = 0L;
         lastGuardCountSnapshot = 0;
+        cancelVehicleProbe();
+        vehicleVetoHoldUntil = 0L;
+    }
+
+    /** 取消正在进行的上车核验（停监听 / 切模式 / 销毁时调用），过期回调自动作废 */
+    private void cancelVehicleProbe() {
+        vehicleProbeToken++;
+        vehicleProbePending = false;
+        CancellationSignal cs = vehicleProbeCancel;
+        vehicleProbeCancel = null;
+        if (cs != null) {
+            try { cs.cancel(); } catch (Throwable ignored) {}
+        }
     }
 
     // ========== 硬件计步器（防误触确认） ==========
@@ -2222,6 +2252,198 @@ public final class WalkPreviewService extends Service {
     private long streakMs() {
         return (walkingStreakStartTs == 0L)
                 ? 0L : (System.currentTimeMillis() - walkingStreakStartTs);
+    }
+
+    // ==================== 【5.8.13-lx121】激活前上车核验 ====================
+
+    /**
+     * 本地判据（连续合格步满额 + 硬件计步 + 收起冷却 + 无车载否决）全部通过后的最后一道关：
+     * 定位结论新鲜且明确为步行 → 立即激活；否则做一次实时定位复核，再决定是否显示。
+     */
+    private void beginVerifiedActivation(long now, PhoneAttitude attitude,
+                                         MotionContext.Verdict motion) {
+        long nowMs = System.currentTimeMillis();
+        if (MotionContext.vetoesActivation(motion)) {
+            DiagLog.logThrottled("gait.probe", "veto-pre",
+                    "[VEHICLE-PROBE] ⛔ 激活前位移已判定在车上 → 否决 | " + MotionContext.describe(motion),
+                    3_000L, 10_000L);
+            return;
+        }
+        MotionContext.Fix latest = MotionContext.tracker.latest();
+        long age = latest == null ? Long.MAX_VALUE : nowMs - latest.ts;
+        if (VehicleProbePolicy.trustedFreshWalking(motion, age)) {
+            activateWalking(now, "累计合格步达标(定位新鲜步行 " + (age / 1000) + "s)", attitude, motion);
+            return;
+        }
+        requestVehicleProbe(now, attitude, "累计合格步达标(上车核验)", motion);
+    }
+
+    /**
+     * 发起一次单点实时定位（亮屏解锁态下前台服务可用；仅使用期间权限也能取到）。
+     * 超时 / 无权限 / 定位关闭 / 异常 → 退回既有判据直接激活，不改变无定位机型的可用性。
+     */
+    private void requestVehicleProbe(long now, PhoneAttitude attitude, String trigger,
+                                     MotionContext.Verdict motion) {
+        if (vehicleProbePending) return;
+        boolean fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        if (!fine && !coarse) {
+            DiagLog.logThrottled("gait.probe", "noperm",
+                    "[VEHICLE-PROBE] 无定位权限 → 跳过实时核验，按既有判据激活",
+                    5_000L, 60_000L);
+            activateWalking(now, trigger + "(无定位权限)", attitude, motion);
+            return;
+        }
+        LocationManager lm = null;
+        String provider = null;
+        try {
+            lm = (LocationManager) getSystemService(LOCATION_SERVICE);
+            if (lm != null) {
+                if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    provider = LocationManager.GPS_PROVIDER;
+                } else if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    provider = LocationManager.NETWORK_PROVIDER;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (lm == null || provider == null) {
+            DiagLog.logThrottled("gait.probe", "noprovider",
+                    "[VEHICLE-PROBE] 定位服务/Provider 不可用 → 跳过实时核验，按既有判据激活",
+                    5_000L, 60_000L);
+            activateWalking(now, trigger + "(定位不可用)", attitude, motion);
+            return;
+        }
+        final LocationManager flm = lm;
+        final String fprovider = provider;
+        final int token = ++vehicleProbeToken;
+        vehicleProbePending = true;
+        CancellationSignal cs = new CancellationSignal();
+        vehicleProbeCancel = cs;
+        DiagLog.log("[VEHICLE-PROBE] 触发上车核验 | provider=" + provider
+                + " 超时=" + VehicleProbePolicy.PROBE_TIMEOUT_MS + "ms | 视角候选来源=" + trigger);
+        gaitHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!vehicleProbePending || token != vehicleProbeToken) return;
+                vehicleProbePending = false;
+                vehicleProbeCancel = null;
+                DiagLog.log("[VEHICLE-PROBE] 定位核验超时（"
+                        + VehicleProbePolicy.PROBE_TIMEOUT_MS + "ms 无回包）→ 无证据不拦，按既有判据收尾");
+                finishActivationAfterProbe(trigger + "(核验超时)", attitude);
+            }
+        }, VehicleProbePolicy.PROBE_TIMEOUT_MS);
+        try {
+            flm.getCurrentLocation(fprovider, cs, getMainExecutor(),
+                    new java.util.function.Consumer<Location>() {
+                        @Override
+                        public void accept(Location loc) {
+                            if (token != vehicleProbeToken || !vehicleProbePending) return;
+                            vehicleProbePending = false;
+                            vehicleProbeCancel = null;
+                            onVehicleProbeResult(loc, trigger, attitude);
+                        }
+                    });
+        } catch (Throwable t) {
+            if (token != vehicleProbeToken || !vehicleProbePending) return;
+            vehicleProbePending = false;
+            vehicleProbeCancel = null;
+            DiagLog.log("[VEHICLE-PROBE] 发起核验异常: " + t.getMessage() + " → 按既有判据激活");
+            activateWalking(now, trigger + "(核验异常)", attitude, motion);
+        }
+    }
+
+    /** 实时定位回包：判断是否在车上；非车载则进入收尾复核并激活 */
+    private void onVehicleProbeResult(Location loc, String trigger, PhoneAttitude attitude) {
+        long nowMs = System.currentTimeMillis();
+        if (loc == null) {
+            DiagLog.log("[VEHICLE-PROBE] 定位回包为空 → 按既有判据收尾");
+            finishActivationAfterProbe(trigger + "(空回包)", attitude);
+            return;
+        }
+        MotionContext.Fix prev = MotionContext.tracker.latest();
+        long ts = loc.getTime() > 0L ? loc.getTime() : nowMs;
+        float speed = loc.hasSpeed() ? loc.getSpeed() : 0f;
+        float acc = loc.hasAccuracy() ? loc.getAccuracy() : -1f;
+        MotionContext.Fix fix = new MotionContext.Fix(ts, loc.getLatitude(), loc.getLongitude(), speed, acc);
+        boolean vehicle = VehicleProbePolicy.isVehicleFix(fix, prev);
+        try { MotionContext.tracker.feed(fix); } catch (Throwable ignored) {}
+        double disp = -1.0;
+        long dt = -1L;
+        if (prev != null) {
+            disp = MotionContext.distanceMeters(prev.lat, prev.lon, fix.lat, fix.lon);
+            dt = fix.ts - prev.ts;
+        }
+        String detail = "speed=" + String.format(java.util.Locale.US, "%.2f", speed)
+                + "m/s 精度=" + (acc < 0 ? "未知" : String.format(java.util.Locale.US, "%.0f", acc) + "m")
+                + " 相对上点=" + (disp < 0 ? "无上点" : String.format(java.util.Locale.US, "%.0f", disp)
+                + "m/" + (dt / 1000) + "s");
+        if (vehicle) {
+            vehicleVetoHoldUntil = SystemClock.elapsedRealtime() + VehicleProbePolicy.VETO_HOLD_MS;
+            DiagLog.logThrottled("gait.probe", "vehicle",
+                    "[VEHICLE-PROBE] ⛔ 上车核验命中：实时定位显示在车上 → 否决激活 | " + detail
+                            + " | 来源=" + trigger + " → 压制 "
+                            + (VehicleProbePolicy.VETO_HOLD_MS / 1000) + "s",
+                    3_000L, 10_000L);
+            return;
+        }
+        DiagLog.log("[VEHICLE-PROBE] ✅ 上车核验通过（非车载）| " + detail
+                + " | 来源=" + trigger + " → 收尾激活");
+        finishActivationAfterProbe(trigger + "(核验通过)", attitude);
+    }
+
+    /** 核验/超时之后的统一收尾：确认这几秒内状态没变（还亮屏、配置没关、仍在出步）才激活 */
+    private void finishActivationAfterProbe(String trigger, PhoneAttitude attitude) {
+        long now = System.currentTimeMillis();
+        if (gaitWalking || gait == null) return;
+        if (!SafePrefs.getBool(sp, SafeWalkPrefKey.enableRearCamera, false)
+                || !SafePrefs.getBool(sp, SafeWalkPrefKey.rearCamAuto, false)) {
+            DiagLog.log("[VEHICLE-PROBE] 核验期间自动预览已关闭 → 放弃激活");
+            return;
+        }
+        if (SystemClock.elapsedRealtime() < vehicleVetoHoldUntil) return;
+        if (!isScreenUsable()) {
+            DiagLog.log("[VEHICLE-PROBE] 核验期间熄屏/锁屏 → 放弃激活");
+            return;
+        }
+        MotionContext.Verdict mv = MotionContext.verdictNow();
+        if (MotionContext.vetoesActivation(mv)) {
+            DiagLog.logThrottled("gait.probe", "veto-finish",
+                    "[VEHICLE-PROBE] ⛔ 收尾时位移已判定在车上 → 否决 | " + MotionContext.describe(mv),
+                    3_000L, 10_000L);
+            return;
+        }
+        if (gait.confirmedStepCount() < gait.getConfirmSteps()) {
+            DiagLog.log("[VEHICLE-PROBE] 核验期间步流已断（累计=" + gait.confirmedStepCount()
+                    + "/" + gait.getConfirmSteps() + "）→ 放弃激活");
+            return;
+        }
+        if (lastStepTs == 0L
+                || now - lastStepTs > VehicleProbePolicy.PROBE_TIMEOUT_MS + 2_500L) {
+            DiagLog.log("[VEHICLE-PROBE] 核验期间已长时间无新步 → 放弃激活");
+            return;
+        }
+        if (!shouldShowNow()) return;
+        activateWalking(now, trigger, attitude, mv);
+    }
+
+    /** 真正置位行走状态并显示预览（所有路径的唯一出口） */
+    private void activateWalking(long now, String trigger, PhoneAttitude attitude,
+                                 MotionContext.Verdict motion) {
+        if (gaitWalking) return;
+        lastStepTs = now;
+        gaitWalking = true;
+        // 记录本次自动显示的时刻：StaticStopPolicy 用它做「显示驻留」，
+        // 保证误判弹出的小窗不会在 12 秒内一闪就消失
+        gaitShowTs = now;
+        DiagLog.log("[ACTIVE] ✅ 激活行走模式 | 触发源=" + trigger
+                + " 累计=" + gait.confirmedStepCount() + "/" + gait.getConfirmSteps()
+                + " 姿态=" + attitude + " 位移=" + motion
+                + " 通道=" + stepChannel().name()
+                + " 硬件确认=过 冷却=过 → 显示预览");
+        evaluateShow();
     }
 
     /**

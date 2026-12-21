@@ -292,6 +292,9 @@ object MotionContext {
             synchronized(lock) { fixes.clear() }
         }
 
+        /** 最近一个定位点的副本（没有返回 null）；供上车核验计算实时位移 */
+        fun latest(): Fix? = synchronized(lock) { fixes.lastOrNull() }
+
         /** 当前结论 */
         fun verdict(now: Long): Verdict {
             val snapshot = synchronized(lock) { ArrayList(fixes) }
