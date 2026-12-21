@@ -214,6 +214,20 @@ public class MotionContextTest {
         assertEquals(MotionContext.Verdict.UNKNOWN, MotionContext.verdict(l, endOf(l)));
     }
 
+    /**
+     * 【5.8.12-lx120】走到公交站后定位不再刷新：陈旧 WALKING 不能继续支撑
+     * 「平放/计步静默时允许纯加速度兜底」，否则公交上颠簸会借过期证据误弹。
+     */
+    @Test
+    public void walkingEvidenceGoesStaleWithoutFreshFixes() {
+        List<MotionContext.Fix> l = move(120, 1.3);
+        long end = endOf(l);
+        // 刚过有效期：最新点 91s 前 → 作废
+        assertEquals(MotionContext.Verdict.UNKNOWN, MotionContext.verdict(l, end + 91_000L));
+        // 90s 以内仍有效（定位回调 60s/150m，留了余量）
+        assertEquals(MotionContext.Verdict.WALKING, MotionContext.verdict(l, end + 80_000L));
+    }
+
     /** 过期的点（超过 12 分钟）不再参与：长时间没拿到定位时必须退回旧判据 */
     @Test
     public void staleFixesAreIgnored() {

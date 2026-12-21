@@ -30,7 +30,7 @@ import kotlin.math.sqrt
  *
  * | 结论 | 判据 | 对步态的作用 |
  * |---|---|---|
- * | [Verdict.VEHICLE] | 瞬时速度 ≥4.5m/s，或 120s 窗口净位移 ≥150m 且均速 ≥3m/s | **否决**：驾驶/乘车一律不弹 |
+ * | [Verdict.VEHICLE] | 瞬时速度 ≥3.5m/s，或 120s 窗口净位移 ≥150m 且均速 ≥3m/s | **否决**：驾驶/乘车一律不弹 |
  * | [Verdict.STILL] | 6 分钟以上所有定位点都在 30m 半径内 | **平放时否决**：床上/沙发刷视频 |
  * | [Verdict.WALKING] | 2 分钟内实际移动 ≥20m，且平均速度 ≤3m/s | **平放时放行**：补上缺陷 A 的出路 |
  * | [Verdict.UNKNOWN] | 样本不足 / 精度差 / 无定位权限 | **不影响**：退回 5.5.1 的纯波形判据 |
@@ -71,14 +71,26 @@ object MotionContext {
     const val RETAIN_MS = 12 * 60_000L
 
     /**
-     * 瞬时车速下限（m/s）。4.5m/s ≈ 16.2km/h。
+     * 定位证据的有效期（毫秒）。
+     *
+     * 【5.8.12-lx120 · 修公交误触二次根因】旧实现只按 RETAIN_MS(12 分钟) 淘汰点，
+     * 窗口又是以「最新一个点的时刻」为基准：用户走到公交站后 GPS 不再回调（车上看不到
+     * 天空 / 后台定位被限流），最后一段「步行」证据会在 Tracker 里继续有效长达 12 分钟，
+     * 期间 STALE 通道拿这条陈旧 WALKING 放行了纯加速度兜底 —— 车上颠簸照样弹预览。
+     * 现在最新点超过 90s 未刷新（定位回调参数 60s/150m，留 1.5 倍余量）一律按
+     * UNKNOWN 处理：宁可无证据，也不拿过期结论支撑激活。
+     */
+    const val FIX_FRESH_MS = 90_000L
+
+    /**
+     * 瞬时车速下限（m/s）。3.5m/s ≈ 12.6km/h。
      *
      * 【5.8.11-lx119】原为 8m/s（28.8km/h），是按「高速/快速路」定的，结果市区公交
      * 走走停停平均只有 15~25km/h，瞬时速度经常压在 8m/s 以下 —— 车上颠簸误弹
-     * 预览时这条判据几乎从不命中。步行（1.2~2m/s）快走（≤2.5m/s）都远低于它；
-     * 4m/s 的自行车/电驴本身也不该弹「行走模式」。
+     * 预览时这条判据几乎从不命中。5.8.12 进一步降到 3.5m/s：公交在 13~16km/h
+     * 慢行时 GPS 速度也能直接判车；步行（1.2~2m/s）快走（≤2.5m/s）都远低于它。
      */
-    const val VEHICLE_SPEED_MPS = 4.5
+    const val VEHICLE_SPEED_MPS = 3.5
 
     /**
      * 用车速判车的观察窗口。
@@ -161,6 +173,9 @@ object MotionContext {
         if (usable.size < 2) return Verdict.UNKNOWN
 
         val newest = usable[usable.size - 1]
+        // 【5.8.12-lx120】证据必须新鲜：最新点过期 → 整份结论作废，不拿过期的
+        // WALKING 支撑兜底，也不拿过期的 VEHICLE 误伤。
+        if (now - newest.ts > FIX_FRESH_MS) return Verdict.UNKNOWN
         val oldest = usable[0]
         val span = newest.ts - oldest.ts
         if (span < 20_000L) return Verdict.UNKNOWN

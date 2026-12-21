@@ -1761,8 +1761,13 @@ public final class WalkPreviewService extends Service {
                 lastGuardCountSnapshot = guardCnt;
 
                 // ==== [ACTIVE] 激活判定（每次判定都留痕，区分卡在哪道闸）====
-                // 【5.8.11-lx119】车载否决在这里再收口一次：单帧 stepTick 也必须先过它。
-                if (!gaitWalking && !vehicleVeto && (stepTick || countReached)) {
+                // 【5.8.11-lx119】车载否决在这里再收口一次。
+                // 【5.8.12-lx120 · 公交误触二次修复】激活只认 countReached（连续合格步
+                // 已攒满 confirmSteps），不再认单帧 stepTick：硬件计步 LIVE 时旧逻辑
+                // 只要「一帧加速度合格峰 + 窗口内 8 个硬件步」就放行，公交上颠一下
+                // 出个单峰、计步器再把颠簸记成碎步就能弹预览。真走路攒满 8 步约 4~10s，
+                // 达标帧本身也满足 countReached，不会漏激活。
+                if (!gaitWalking && !vehicleVeto && countReached) {
                     boolean hw = hardwareStepConfirm();
                     boolean cool = shouldShowNow();
                     if (hw && cool) {
@@ -1772,9 +1777,10 @@ public final class WalkPreviewService extends Service {
                         // 保证误判弹出的小窗不会在 12 秒内一闪就消失
                         gaitShowTs = now;
                         DiagLog.log("[ACTIVE] ✅ 激活行走模式 | 触发源="
-                                + (stepTick ? "feedAcc合格步" : "累计合格步达标(姿态/节律闸门已放行)")
+                                + "累计合格步达标(姿态/节律闸门已放行)"
                                 + " 累计=" + gait.confirmedStepCount() + "/"
                                 + gait.getConfirmSteps() + " 姿态=" + attitude
+                                + " 位移=" + motion + " 通道=" + stepChannel().name()
                                 + " 硬件确认=过 冷却=过 → 显示预览");
                         evaluateShow();
                     } else {

@@ -115,8 +115,14 @@ object PlaceArrivalMonitor {
     @JvmStatic
     fun wanted(ctx: Context): Boolean {
         val p = ctx.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
+        // 【5.8.12-lx120】自动跟随预览开着时同样保持定位流：MotionContext 的车载否决
+        // 完全依赖这条 60s/150m 定位证据。此前关掉证件/到场提醒就会把定位一起停掉，
+        // 步态判定失去位移证据，公交颠簸误触复活。定位只用于本机判定，不落盘不上报。
+        val autoPreview = SafePrefs.getBool(p, SafeWalkPrefKey.enableRearCamera, false) &&
+            SafePrefs.getBool(p, SafeWalkPrefKey.rearCamAuto, false)
         return SafePrefs.getBool(p, SafeWalkPrefKey.enableIdReminder, true) ||
-            SafePrefs.getBool(p, SafeWalkPrefKey.enableSocialTipCard, true)
+            SafePrefs.getBool(p, SafeWalkPrefKey.enableSocialTipCard, true) ||
+            autoPreview
     }
 
     /** 按当前配置同步启停：需要就启动（幂等），不需要就停掉并释放定位 */
@@ -126,7 +132,7 @@ object PlaceArrivalMonitor {
             start(ctx)
         } else if (running) {
             stop()
-            DiagLog.log("[place] 证件与到场提示均已关闭 → 释放定位，节省后台耗电")
+            DiagLog.log("[place] 证件/到场提示与自动跟随预览均已关闭 → 释放定位，节省后台耗电")
         }
     }
 
