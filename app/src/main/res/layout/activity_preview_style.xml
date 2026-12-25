@@ -1052,7 +1052,7 @@
                     android:layout_height="44dp"
                     android:layout_marginTop="8dp"
                     android:background="@null"
-                    android:hint="留空则显示「路况预览」"
+                    android:hint="留空则显示「步数」"
                     android:inputType="text"
                     android:maxLength="20"
                     android:singleLine="true"

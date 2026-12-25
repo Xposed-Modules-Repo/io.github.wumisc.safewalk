@@ -1397,6 +1397,10 @@ public final class WalkPreviewService extends Service {
         if (hudText != null && hudText.trim().isEmpty()) {
             hudText = SafeWalkPrefKey.PREVIEW_HUD_TEXT_DEFAULT;
         }
+        // 【5.8.15】旧版默认标题「路况预览」统一换成「步数」，兼容已保存旧默认值的老配置
+        if (hudText != null && SafeWalkPrefKey.PREVIEW_HUD_TEXT_LEGACY_DEFAULT.equals(hudText.trim())) {
+            hudText = SafeWalkPrefKey.PREVIEW_HUD_TEXT_DEFAULT;
+        }
         int hudSize = SafePrefs.getInt(sp, SafeWalkPrefKey.previewHudTextSize,
                 RearCameraOverlay.HUD_TEXT_SIZE_DEFAULT_SP);
         int smallWidth = SafePrefs.getInt(sp, SafeWalkPrefKey.previewSmallWidthDp,
