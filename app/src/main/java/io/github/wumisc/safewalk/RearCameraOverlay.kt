@@ -147,6 +147,9 @@ class RearCameraOverlay @JvmOverloads constructor(
 
         /** 【5.6.5】步数徽章默认字号（sp）：比 HUD 标签小一档，不抢主体 */
         const val STEP_BADGE_TEXT_SIZE_DEFAULT_SP = 12
+        /** 【5.8.14】实况每日温馨提示字号（sp）与最低衬底强度 */
+        const val WARM_TIP_TEXT_SIZE_SP = 11
+        const val WARM_TIP_LEVEL = 46
         /** 【5.6.5】步数徽章字号下限（sp）：再小在高 DPI 屏上读不清 */
         const val STEP_BADGE_TEXT_SIZE_MIN_SP = 9
 
@@ -435,7 +438,12 @@ class RearCameraOverlay @JvmOverloads constructor(
      */
     private var stepBadge: HudTextView? = null
     /**
-     * HUD 垂直列（文字 + 步数徽章）。
+     * 【5.8.14】实况底部的每日温馨提示：独立于用户自定义 HUD 文案，
+     * 默认显示、每天按本机日期换一条，不受「HUD 文案」开关影响。
+     */
+    private var warmTipView: HudTextView? = null
+    /**
+     * HUD 垂直列（文字 + 步数徽章 + 每日温馨提示）。
      *
      * 旋转只转这一列，而不是分别转两个子 View —— 列内相对位置（步数在文字下方）
      * 在画面旋转后依然成立，不会出现「文字转了、步数没转」的错位。
@@ -1237,6 +1245,7 @@ class RearCameraOverlay @JvmOverloads constructor(
         rotLayer = null
         hudView = null
         stepBadge = null
+        warmTipView = null
         hudColumn = null
         tv = null
         surfaceTexture = null
@@ -1267,6 +1276,8 @@ class RearCameraOverlay @JvmOverloads constructor(
                 hudView = buildHudView()
                 // 【5.6.5】步数徽章：HUD 下方独立一行，独占一个小圆角框
                 stepBadge = buildStepBadge()
+                // 【5.8.14】每日温馨提示：始终在列底部，随实况一起显示
+                warmTipView = buildWarmTipView()
                 hudColumn = LinearLayout(ctx.applicationContext).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER_HORIZONTAL
@@ -1276,6 +1287,9 @@ class RearCameraOverlay @JvmOverloads constructor(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT))
                     addView(stepBadge, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+                    addView(warmTipView, LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
                 }
@@ -1331,6 +1345,8 @@ class RearCameraOverlay @JvmOverloads constructor(
         val renderAlpha = minOf(style.opacity / 100f, 0.99f)
         texture.alpha = renderAlpha
 
+        // 【5.8.14】实况每日温馨提示：每次显示按当天日期刷新
+        applyWarmTip()
         // 增强对比度：开关决定 HUD 层可见性，强度决定描边/阴影/衬底，
         // 都只作用于文字层，不重建视图、不碰相机、不改变画面层 alpha。
         applyHudStyle()
@@ -1459,6 +1475,32 @@ class RearCameraOverlay @JvmOverloads constructor(
         setTextSize(TypedValue.COMPLEX_UNIT_SP, STEP_BADGE_TEXT_SIZE_DEFAULT_SP.toFloat())
         setPadding(dp(10), dp(5), dp(10), dp(5))
         visibility = View.GONE
+    }
+
+    /**
+     * 【5.8.14】实况每日温馨提示：小一号字、轻衬底，和步数徽章同一套描边/圆角，
+     * 放在底部文字列最下方，不遮路面主体；读屏节点由底部整读出来。
+     */
+    private fun buildWarmTipView(): HudTextView = HudTextView(ctx.applicationContext).apply {
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, WARM_TIP_TEXT_SIZE_SP.toFloat())
+        gravity = Gravity.CENTER
+        maxLines = 3
+        setLineSpacing(0f, 1.08f)
+        setPadding(dp(10), dp(4), dp(10), dp(4))
+        level = WARM_TIP_LEVEL
+        visibility = View.VISIBLE
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    /** 每天/每次显示时刷新温馨提示（同一天不重复 setText，避免无意义重排） */
+    private fun applyWarmTip() {
+        val tip = warmTipView ?: return
+        val text = DailyWarmTip.todayDisplay()
+        if (tip.text?.toString() != text) tip.text = text
+        if (tip.visibility != View.VISIBLE) tip.visibility = View.VISIBLE
+        // 温馨提示始终保证可读：不跟随「增强对比度」关闭而变成裸白字
+        tip.level = if (style.enhanceContrast) maxOf(style.contrastLevel, WARM_TIP_LEVEL)
+        else WARM_TIP_LEVEL
     }
 
     /**
@@ -1601,13 +1643,17 @@ class RearCameraOverlay @JvmOverloads constructor(
     private fun applyHudStyle() {
         val hud = hudView ?: return
         val text = style.hudText
-        // 【5.6.5】文字与步数是同一个列：文字关掉时整列一起收，不留一个孤零零的步数框。
+        // 【5.8.14】温馨提示独立于自定义 HUD：始终显示，整列不再因为 HUD 文案关闭而收起
+        val hasTip = warmTipView?.text?.toString()?.isNotBlank() == true
+        // 【5.6.5】文字关掉时只收 HUD 与步数徽章，温馨提示保留
         if (text.isNullOrBlank()) {
             hud.visibility = View.GONE
             stepBadge?.visibility = View.GONE
-            hudColumn?.visibility = View.GONE
-            // 【无障碍】整列收起时清掉语义，避免读屏聚焦到已隐藏的旧文案
-            hudColumn?.contentDescription = null
+            hudColumn?.visibility = if (hasTip) View.VISIBLE else View.GONE
+            if (hasTip) syncHudA11y() else {
+                // 【无障碍】整列收起时清掉语义，避免读屏聚焦到已隐藏的旧文案
+                hudColumn?.contentDescription = null
+            }
             return
         }
         hud.visibility = View.VISIBLE
@@ -1634,13 +1680,14 @@ class RearCameraOverlay @JvmOverloads constructor(
         val col = hudColumn ?: return
         val desc = HudA11yPolicy.compose(
             if (col.visibility == View.VISIBLE) style.hudText else null,
-            if (stepBadge?.visibility == View.VISIBLE) stepText else null
+            if (stepBadge?.visibility == View.VISIBLE) stepText else null,
+            if (warmTipView?.visibility == View.VISIBLE) warmTipView?.text?.toString() else null
         )
         if (desc.isBlank()) {
             HudA11yBinder.clear(col)
             return
         }
-        HudA11yBinder.bind(col, hudView, stepBadge, desc)
+        HudA11yBinder.bind(col, hudView, stepBadge, warmTipView, desc)
 
         val now = System.currentTimeMillis()
         val stepsDelta = (todaySteps - stepsAtLastHudAnnounce).coerceAtLeast(0L)
@@ -1775,6 +1822,9 @@ class RearCameraOverlay @JvmOverloads constructor(
             layer.rotation = deg.toFloat()
             // 5.4.3 HUD 位置跟随旋转层换边，但文字反向旋转保持正立可读
             hudColumn?.rotation = -deg.toFloat()
+            // 【5.8.14】温馨提示限宽在窗口短边内，避免长句溢出被圆角裁掉
+            val tipMax = (minOf(w, h) - dp(24)).coerceAtLeast(dp(72))
+            warmTipView?.maxWidth = tipMax
             // 矩阵一律不碰。系统把 buffer 拉伸铺满布局框，铺满比例由
             // (boxW/srcW, boxH/srcH) 决定；源与框的比例本来就接近（1920:1080 对 845:488），
             // 2~3% 的非等比拉伸肉眼看不出来，换来的是一条没有任何坐标歧义的渲染路径。

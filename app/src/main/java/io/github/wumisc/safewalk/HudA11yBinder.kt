@@ -18,9 +18,16 @@ object HudA11yBinder {
      */
     @JvmStatic
     fun bind(column: View, hud: View?, badge: View?, desc: String) {
+        bind(column, hud, badge, null, desc)
+    }
+
+    /** 【5.8.14】多一个每日温馨提示子 View，一并退出单节点读屏树，由 column 整句播报 */
+    @JvmStatic
+    fun bind(column: View, hud: View?, badge: View?, tip: View?, desc: String) {
         column.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         hud?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         badge?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        tip?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         if (column.contentDescription?.toString() != desc) column.contentDescription = desc
     }
 

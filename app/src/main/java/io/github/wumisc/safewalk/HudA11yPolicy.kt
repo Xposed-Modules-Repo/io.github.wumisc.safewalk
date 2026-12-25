@@ -33,10 +33,12 @@ object HudA11yPolicy {
      * @param stepText 步数徽章文案，例如「今日 128 步」（隐藏时为 null）
      */
     @JvmStatic
-    fun compose(hudText: String?, stepText: String?): String {
-        val parts = ArrayList<String>(3)
+    @JvmOverloads
+    fun compose(hudText: String?, stepText: String?, warmTipText: String? = null): String {
+        val parts = ArrayList<String>(4)
         hudText?.trim()?.takeIf { it.isNotEmpty() }?.let { parts.add(it) }
         stepText?.trim()?.takeIf { it.isNotEmpty() }?.let { parts.add(it) }
+        warmTipText?.trim()?.takeIf { it.isNotEmpty() }?.let { parts.add(it) }
         if (parts.isEmpty()) return ""
         // 步数行开头加「步数」，读屏念数字前先给语义，避免只听到「今日 128」
         return parts.joinToString("，")

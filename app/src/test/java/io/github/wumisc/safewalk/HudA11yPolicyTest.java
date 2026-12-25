@@ -64,4 +64,12 @@ public class HudA11yPolicyTest {
     public void announce_clockRollbackStillAllowed() {
         assertTrue(HudA11yPolicy.shouldAnnounce("a", "b", 500L, 1000L, 0L));
     }
+
+    @Test
+    public void composeIncludesDailyWarmTip() {
+        assertEquals("路况预览中，今日 128 步，温馨提示 · 慢慢走",
+                HudA11yPolicy.compose("路况预览中", "今日 128 步", "温馨提示 · 慢慢走"));
+        assertEquals("温馨提示 · 慢慢走", HudA11yPolicy.compose(null, null, "温馨提示 · 慢慢走"));
+        assertEquals("路况预览中", HudA11yPolicy.compose("路况预览中", "  ", "  "));
+    }
 }
