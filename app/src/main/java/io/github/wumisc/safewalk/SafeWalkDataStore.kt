@@ -464,11 +464,17 @@ object SafeWalkPrefKey {
      */
     const val hideFromRecentTasks = "hideFromRecentTasks"
 
-    /** [previewHudText] 为空时的兜底标题。5.8.15 起由「路况预览」改为「步数」。 */
-    const val PREVIEW_HUD_TEXT_DEFAULT = "步数"
+    /**
+     * 【5.8.16】HUD 文字为空时**不再兜底显示任何标题**。
+     *
+     * 实况小窗空间宝贵，标题层（原「路况预览」/「步数」）整行删除，
+     * 只保留每日温馨提示与今日步数徽章；老配置里的这两个默认标题也一并不显示。
+     */
+    const val PREVIEW_HUD_TEXT_DEFAULT = ""
 
-    /** 【5.8.15】旧版默认 HUD 标题：读到它时按新标题「步数」处理，避免老配置仍显示旧文案。 */
+    /** 旧版默认 HUD 标题（5.8.15 前「路况预览」、5.8.15「步数」），读到视为未设置。 */
     const val PREVIEW_HUD_TEXT_LEGACY_DEFAULT = "路况预览"
+    const val PREVIEW_HUD_TEXT_LEGACY_STEP = "步数"
 
     /**
      * 【已废弃 · 4.3】HyperOS 版本适配模式串。

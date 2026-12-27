@@ -1391,15 +1391,19 @@ public final class WalkPreviewService extends Service {
         // 只有用户在「小窗自定义」里主动打开并填写内容时才渲染文字层。
         boolean hudEnabled = SafePrefs.getBool(sp, SafeWalkPrefKey.previewHudEnabled, false);
         String hudText = hudEnabled
-                ? SafePrefs.getString(sp, SafeWalkPrefKey.previewHudText,
-                        SafeWalkPrefKey.PREVIEW_HUD_TEXT_DEFAULT)
+                ? SafePrefs.getString(sp, SafeWalkPrefKey.previewHudText, "")
                 : null;
-        if (hudText != null && hudText.trim().isEmpty()) {
-            hudText = SafeWalkPrefKey.PREVIEW_HUD_TEXT_DEFAULT;
-        }
-        // 【5.8.15】旧版默认标题「路况预览」统一换成「步数」，兼容已保存旧默认值的老配置
-        if (hudText != null && SafeWalkPrefKey.PREVIEW_HUD_TEXT_LEGACY_DEFAULT.equals(hudText.trim())) {
-            hudText = SafeWalkPrefKey.PREVIEW_HUD_TEXT_DEFAULT;
+        // 【5.8.16】实况标题层删除：空文案以及旧默认标题「路况预览」「步数」一律不显示，
+        // 只留每日温馨提示与今日步数；用户显式写的其他自定义文字仍保留。
+        if (hudText != null) {
+            String trimmed = hudText.trim();
+            if (trimmed.isEmpty()
+                    || SafeWalkPrefKey.PREVIEW_HUD_TEXT_LEGACY_DEFAULT.equals(trimmed)
+                    || SafeWalkPrefKey.PREVIEW_HUD_TEXT_LEGACY_STEP.equals(trimmed)) {
+                hudText = null;
+            } else {
+                hudText = trimmed;
+            }
         }
         int hudSize = SafePrefs.getInt(sp, SafeWalkPrefKey.previewHudTextSize,
                 RearCameraOverlay.HUD_TEXT_SIZE_DEFAULT_SP);

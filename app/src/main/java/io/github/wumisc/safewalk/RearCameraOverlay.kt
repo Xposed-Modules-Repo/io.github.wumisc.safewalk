@@ -1643,14 +1643,15 @@ class RearCameraOverlay @JvmOverloads constructor(
     private fun applyHudStyle() {
         val hud = hudView ?: return
         val text = style.hudText
-        // 【5.8.14】温馨提示独立于自定义 HUD：始终显示，整列不再因为 HUD 文案关闭而收起
+        // 【5.8.16】标题层（原「路况预览」/「步数」）已删除；实况默认只保留
+        // 「温馨提示」与今日步数，步数徽章不再依赖 HUD 文案是否存在。
         val hasTip = warmTipView?.text?.toString()?.isNotBlank() == true
-        // 【5.6.5】文字关掉时只收 HUD 与步数徽章，温馨提示保留
         if (text.isNullOrBlank()) {
             hud.visibility = View.GONE
-            stepBadge?.visibility = View.GONE
-            hudColumn?.visibility = if (hasTip) View.VISIBLE else View.GONE
-            if (hasTip) syncHudA11y() else {
+            applyStepBadge()
+            val hasStep = stepBadge?.visibility == View.VISIBLE
+            hudColumn?.visibility = if (hasTip || hasStep) View.VISIBLE else View.GONE
+            if (hasTip || hasStep) syncHudA11y() else {
                 // 【无障碍】整列收起时清掉语义，避免读屏聚焦到已隐藏的旧文案
                 hudColumn?.contentDescription = null
             }

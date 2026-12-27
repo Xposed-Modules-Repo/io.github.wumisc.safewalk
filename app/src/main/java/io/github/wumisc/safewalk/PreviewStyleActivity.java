@@ -1013,8 +1013,7 @@ public final class PreviewStyleActivity extends Activity {
         }
         if (swHud.isChecked()) {
             String text = etHudText.getText() == null ? "" : etHudText.getText().toString().trim();
-            if (text.isEmpty()) text = SafeWalkPrefKey.PREVIEW_HUD_TEXT_DEFAULT;
-            base += " · 文字「" + text + "」";
+            if (!text.isEmpty()) base += " · 文字「" + text + "」";
         }
         tvStyleSummary.setText(base + "。改完立即生效。");
     }
