@@ -1059,6 +1059,26 @@ class RearCameraOverlay @JvmOverloads constructor(
             ManualOrientation.normalizeFacing(rearCameraFacing),
             CameraLensPolicy.normalize(cameraLens)
         )
+        // 【5.9.0 横竖屏位置】小窗隐藏期间可能已转过屏：服务收不到「显示中」的
+        // 方向重排，跨 hide/show 保留的构图锁仍停在旧朝向，重开会以旧尺寸停在旧位置。
+        // 重新显示前用当前实时屏向核对一次：朝向真变了就清锁，挂窗时按新朝向重建；
+        // 同朝向仍保留原锁，继续满足「小窗永远一个样」。
+        if (target.mode == MODE_SMALLWINDOW) {
+            val liveLandscape = liveWindowLandscape()
+            val lock0 = smallLock
+            if (lock0 != null) {
+                val oldOrientation = lockScreenLandscape
+                if (oldOrientation != null && oldOrientation != liveLandscape) {
+                    diag("小窗显示期间屏幕方向变化 → 清旧锁 | 旧="
+                        + (if (oldOrientation) "横屏" else "竖屏")
+                        + " 新=" + (if (liveLandscape) "横屏" else "竖屏")
+                        + " 旧窗口=" + lock0.winW + "x" + lock0.winH)
+                    smallLock = null
+                }
+                lockScreenLandscape = liveLandscape
+            }
+            if (!isShowing) lastKnownScreenLandscape = liveLandscape
+        }
         // 【5.3.3】姿态监听提前到「挂窗口之前」。
         //
         // 5.3.1 是挂完窗口再注册（见 apply 末尾），结果第一次挂出来的窗口
@@ -2251,6 +2271,24 @@ class RearCameraOverlay @JvmOverloads constructor(
     }
 
     /**
+     * 【5.9.0 横竖屏安全区】屏幕边界或系统栏/挖孔安全区变化（折叠屏展开、分辨率/
+     * 导航方式切换、深色模式等同一朝向的配置变化）后，只重算小窗位置与尺寸上限，
+     * 不清构图锁、不重开相机。旋转导致朝向变化仍走 [onDisplayChanged]。
+     */
+    fun onWindowMetricsChanged() {
+        if (!isShowing || style.mode != MODE_SMALLWINDOW) return
+        val root = rootView ?: return
+        if (root.parent == null) return
+        val view = tv ?: return
+        if (view.width <= 0 || view.height <= 0) return
+        val lp = buildParams()
+        try {
+            wm.updateViewLayout(root, lp)
+        } catch (_: Throwable) {
+        }
+    }
+
+    /**
      * 【5.4.15 手动方向立即生效】清锁 → 重算 → 重锁。
      *
      * 复用 onDisplayChanged 真翻转路径的核心顺序：清 smallLock 让 5.4.5 的守卫失效，
@@ -2505,12 +2543,7 @@ class RearCameraOverlay @JvmOverloads constructor(
                 y = 0
             }
         } else {
-            val (vGrav, hGrav) = when (style.corner) {
-                CORNER_BL -> Gravity.BOTTOM to Gravity.START
-                CORNER_TR -> Gravity.TOP to Gravity.END
-                CORNER_TL -> Gravity.TOP to Gravity.START
-                else -> Gravity.BOTTOM to Gravity.END
-            }
+            // 四角映射统一由 PreviewWindowPlacementPolicy 处理（含安全区与边距夹紧）。
             // 【4.9.0】尺寸与边距改为用户可调。高度按 SMALL_ASPECT 换算而不是
             // 单独给一个值：宽高比固定，画面才不会在任意尺寸下被拉变形。
             //
@@ -2523,15 +2556,15 @@ class RearCameraOverlay @JvmOverloads constructor(
             var h = dp(size[1])
             // 高度上限：横条在矮屏（横屏可用高度约 411dp）上仍然可能顶出去，
             // 宽度不动（用户调的是短边），只压高度。
-            val (_, screenH) = screenSize()
+            val (screenW, screenH) = screenSize()
             val maxH = (screenH * 0.62f).toInt()
             // 5.4.3 防止高度裁剪把竖条压成正方形：maxH<=w 时宁可顶到边也不裁
             if (maxH > 0 && h > maxH && maxH > w) h = maxH
             // 【5.4.5 方向锁定】小窗已锁定构图：窗口形状/尺寸取首帧锁定值，忽略实时姿态
             // 与用户改小窗宽度。上面的 landscape/size/maxH 原文全保留供全屏与首帧建锁使用；
             // 锁定值本身就是首帧裁好的窗口尺寸（来自 lastWindow），不会二次裁剪。
-            val finalW: Int
-            val finalH: Int
+            var finalW: Int
+            var finalH: Int
             if (style.mode == MODE_SMALLWINDOW && smallLock != null) {
                 finalW = smallLock!!.winW
                 finalH = smallLock!!.winH
@@ -2540,6 +2573,17 @@ class RearCameraOverlay @JvmOverloads constructor(
                 finalH = h
             }
             val margin = dp(style.smallMarginDp)
+            // 【5.9.0 横竖屏安全区】横屏挖孔/侧边导航栏、竖屏状态栏/手势条都要让开：
+            // 尺寸先等比缩进安全矩形，四角按当前朝向的安全区重新停靠；边距过大时
+            // 在剩余空间内夹紧，绝不让窗口顶出屏幕或压到系统栏上。
+            val safe = safeInsets()
+            val placement = PreviewWindowPlacementPolicy.place(
+                screenW, screenH,
+                safe[0], safe[1], safe[2], safe[3],
+                margin, finalW, finalH, style.corner
+            )
+            finalW = placement.width
+            finalH = placement.height
             WindowManager.LayoutParams(
                 finalW, finalH,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -2550,9 +2594,22 @@ class RearCameraOverlay @JvmOverloads constructor(
                         WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 android.graphics.PixelFormat.TRANSLUCENT
             ).apply {
-                gravity = vGrav or hGrav
-                x = margin
-                y = margin
+                gravity = placement.gravity
+                x = placement.x
+                y = placement.y
+                // 安全区定位：系统布局坐标系避开状态栏/导航栏/挖孔，且系统栏
+                // 临时隐藏（沉浸式路况）时仍按“忽略可见性”的完整安全区留位，
+                // 避免横竖屏切换那一瞬小窗钻进被隐藏的系统栏/挖孔里。
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    fitInsetsTypes = android.view.WindowInsets.Type.systemBars() or
+                            android.view.WindowInsets.Type.displayCutout()
+                    fitInsetsSides = android.view.WindowInsets.Side.all()
+                    setFitInsetsIgnoringVisibility(true)
+                }
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER
+                }
             }
         }
     }
@@ -2561,6 +2618,29 @@ class RearCameraOverlay @JvmOverloads constructor(
 
     /** 浮点 dp：自绘小图标的线宽、圆角需要小数，[dp] 的整数四舍五入会把 1.5dp 变成 2dp */
     private fun dpf(v: Float): Float = v * ctx.resources.displayMetrics.density
+
+    /**
+     * 当前朝向下的安全区（左/上/右/下，px）：状态栏、导航栏、显示挖孔都要避开。
+     *
+     * 用 `getInsetsIgnoringVisibility` 而不是实时可见 insets：路况导航常进沉浸式，
+     * 系统栏虽然暂时隐藏，但横竖屏翻转的一瞬间布局坐标系会扩到全屏；若这里按
+     * “当前可见”算，小窗就会贴到被隐藏的状态栏/挖孔位置，退出沉浸式又突然跳开。
+     * 宁可一直按完整安全区留位，位置稳定、不压系统区域。
+     * Android 11 以下没有 WindowMetrics 时返回 0，退化为原有系统默认 fit 行为。
+     */
+    private fun safeInsets(): IntArray {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                val insets = wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
+                    android.view.WindowInsets.Type.systemBars() or
+                            android.view.WindowInsets.Type.displayCutout()
+                )
+                return intArrayOf(insets.left, insets.top, insets.right, insets.bottom)
+            }
+        } catch (_: Throwable) {
+        }
+        return intArrayOf(0, 0, 0, 0)
+    }
 
     /**
      * 整屏像素尺寸。

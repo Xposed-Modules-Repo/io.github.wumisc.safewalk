@@ -1555,11 +1555,14 @@ public final class WalkPreviewService extends Service {
     @Override
     public void onConfigurationChanged(android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (overlay == null || !overlay.getShowing()) return;
+        if (overlay == null) return;
 
         boolean rotated = lastOrientation != android.content.res.Configuration.ORIENTATION_UNDEFINED
                 && newConfig.orientation != lastOrientation;
         lastOrientation = newConfig.orientation;
+        // 即使预览当前没显示，也要先把朝向基线更新到最新：否则隐藏期间转过屏，
+        // 再打开小窗时仍按旧朝向的构图锁停在旧位置。
+        if (!overlay.getShowing()) return;
         if (rotated) {
             boolean landscape = newConfig.orientation
                     == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
@@ -1569,6 +1572,14 @@ public final class WalkPreviewService extends Service {
                 overlay.onDisplayChanged(landscape);
             } catch (Throwable t) {
                 DiagLog.log("[style] 方向重排失败: " + t.getMessage());
+            }
+        } else {
+            // 同朝向的屏幕度量/安全区变化（折叠屏展开、分辨率/导航方式切换等）：
+            // 只按新安全区重算小窗位置与尺寸上限，不动画面方向和相机。
+            try {
+                overlay.onWindowMetricsChanged();
+            } catch (Throwable t) {
+                DiagLog.log("[style] 小窗安全区重排失败: " + t.getMessage());
             }
         }
 
