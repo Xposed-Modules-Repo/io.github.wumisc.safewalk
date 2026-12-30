@@ -318,9 +318,9 @@ public class LandscapeNoRotateContractTest {
     /** A1 意图：版本号已升 5.6.2(89)，旧号 5.5.0/85 彻底清除。 */
     @Test
     public void a1_versionBumpedTo5414Build79() {
-        assertTrue("A1 build.gradle 须含 versionCode 169", gradleSrc.contains("versionCode 169"));
-        assertTrue("A1 build.gradle 须含 versionName \"5.8.17-lx125\"",
-                gradleSrc.contains("versionName \"5.8.17-lx125\""));
+        assertTrue("A1 build.gradle 须含 versionCode 170", gradleSrc.contains("versionCode 170"));
+        assertTrue("A1 build.gradle 须含 versionName \"5.8.18-lx126\"",
+                gradleSrc.contains("versionName \"5.8.18-lx126\""));
         assertFalse("A1 须已无 versionCode 85", gradleSrc.contains("versionCode 85"));
         assertFalse("A1 须已无 5.5.0", gradleSrc.contains("5.5.0"));
     }

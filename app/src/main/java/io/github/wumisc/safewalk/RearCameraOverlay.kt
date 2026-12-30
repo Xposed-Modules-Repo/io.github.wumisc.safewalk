@@ -1476,11 +1476,32 @@ class RearCameraOverlay @JvmOverloads constructor(
         }
 
         override fun onDraw(canvas: Canvas) {
-            // 第一遍：黑色描边形成外轮廓；第二遍交给 super 画白色实心字
-            strokePaint.textSize = paint.textSize
-            strokePaint.typeface = paint.typeface
-            strokePaint.textAlign = Paint.Align.CENTER
-            canvas.drawText(text.toString(), width / 2f, baseline.toFloat(), strokePaint)
+            // 第一遍：按 TextView 实际排版逐行画黑色描边，第二遍交给 super 画白色实心字。
+            // 【5.8.18】旧实现把整段 text 当成一行 drawText：单行步数没问题，但温馨提示
+            // 一换行（最多三行）就会在首行基线上多画一条横跨窗口的超长黑字，被窗口边缘
+            // 裁成一块「黑色阴影」。这里必须逐行取 layout 的换行范围、居中偏移和基线。
+            val lay = layout
+            val raw = text?.toString().orEmpty()
+            if (lay != null && raw.isNotEmpty() && lay.lineCount > 0) {
+                strokePaint.textSize = paint.textSize
+                strokePaint.typeface = paint.typeface
+                strokePaint.textAlign = Paint.Align.LEFT
+                val padLeft = totalPaddingLeft.toFloat()
+                val padTop = totalPaddingTop.toFloat()
+                for (i in 0 until lay.lineCount) {
+                    val start = lay.getLineStart(i)
+                    val end = lay.getLineEnd(i)
+                    if (end <= start) continue
+                    val line = raw.substring(start, end).trimEnd('\n')
+                    if (line.isEmpty()) continue
+                    canvas.drawText(
+                        line,
+                        padLeft + lay.getLineLeft(i),
+                        padTop + lay.getLineBaseline(i).toFloat(),
+                        strokePaint
+                    )
+                }
+            }
             super.onDraw(canvas)
         }
     }
