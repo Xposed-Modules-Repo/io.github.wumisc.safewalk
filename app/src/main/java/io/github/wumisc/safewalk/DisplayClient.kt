@@ -118,11 +118,19 @@ object DisplayClient {
         ctx = null
     }
 
+    @JvmStatic
+    fun isCurrentToken(token: String?, current: String?): Boolean =
+        !token.isNullOrBlank() && token == current
+
     private fun onShow(token: String, eventId: String) {
         currentToken = token
         executor?.execute {
             val fields = takeViaBinder(token)
             main.post {
+                // 取件是异步的：返回主线程时用户可能已经点了取消/急救卡已可见
+                // （onExit 已把 currentToken 清空）。不核对就会把刚收起的医疗覆盖层
+                // 再弹回来，形成「取消了又出现」的幽灵急救卡。
+                if (!isCurrentToken(token, currentToken)) return@post
                 if (fields == null || DisplayFields.isBlank(fields)) {
                     // 降级：token 失效/过期/鉴权拒/无字段 → 不渲染医疗内容，不崩、不阻塞
                     overlay?.showFallback(eventId)

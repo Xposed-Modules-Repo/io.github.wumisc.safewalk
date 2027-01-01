@@ -177,32 +177,44 @@ object UpdateChecker {
         null
     }
 
-    private fun httpText(u: String): String? = try {
-        val c = URL(u).openConnection() as HttpURLConnection
-        c.connectTimeout = 6000
-        c.readTimeout = 8000
-        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) SafeWalk-UpdateCheck")
-        if (c.responseCode == 200) c.inputStream.bufferedReader().use { it.readText() } else null
-    } catch (_: Throwable) {
-        null
+    private fun httpText(u: String): String? {
+        var c: HttpURLConnection? = null
+        return try {
+            val conn = URL(u).openConnection() as HttpURLConnection
+            c = conn
+            conn.connectTimeout = 6000
+            conn.readTimeout = 8000
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) SafeWalk-UpdateCheck")
+            if (conn.responseCode == 200) conn.inputStream.bufferedReader().use { it.readText() } else null
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try { c?.disconnect() } catch (_: Throwable) {}
+        }
     }
 
-    private fun fetchGithub(): Release? = try {
-        val c = URL(LATEST_API).openConnection() as HttpURLConnection
-        c.connectTimeout = 6000
-        c.readTimeout = 6000
-        c.setRequestProperty("User-Agent", "SafeWalk-UpdateCheck")
-        c.setRequestProperty("Accept", "application/vnd.github+json")
-        if (c.responseCode == 200) {
-            c.inputStream.bufferedReader().use { parseResponse(it.readText()) }
-        } else {
-            DiagLog.log("[update] 检查失败 HTTP ${c.responseCode}")
+    private fun fetchGithub(): Release? {
+        var c: HttpURLConnection? = null
+        return try {
+            val conn = URL(LATEST_API).openConnection() as HttpURLConnection
+            c = conn
+            conn.connectTimeout = 6000
+            conn.readTimeout = 6000
+            conn.setRequestProperty("User-Agent", "SafeWalk-UpdateCheck")
+            conn.setRequestProperty("Accept", "application/vnd.github+json")
+            if (conn.responseCode == 200) {
+                conn.inputStream.bufferedReader().use { parseResponse(it.readText()) }
+            } else {
+                DiagLog.log("[update] 检查失败 HTTP ${conn.responseCode}")
+                null
+            }
+        } catch (t: Throwable) {
+            // 没网、DNS 被拦、接口限流都走这里：静默，不打扰用户
+            DiagLog.log("[update] 检查异常: ${t.javaClass.simpleName}")
             null
+        } finally {
+            try { c?.disconnect() } catch (_: Throwable) {}
         }
-    } catch (t: Throwable) {
-        // 没网、DNS 被拦、接口限流都走这里：静默，不打扰用户
-        DiagLog.log("[update] 检查异常: ${t.javaClass.simpleName}")
-        null
     }
 
     /** 打开中国移动云盘分享页 */

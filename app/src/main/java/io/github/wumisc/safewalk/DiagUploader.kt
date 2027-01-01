@@ -281,6 +281,12 @@ object DiagUploader {
         if (!hasConsented(app)) return
         val f = pendingFile(app)
         if (!f.exists()) return
+        // 补传同样受 10 分钟成功冷却约束：手动上传成功后若紧接着进首页触发补传，
+        // 旧的失败包不应绕过额度闸再打一次接口。
+        if (!UploadCooldown.shouldAllow(
+                prefs(app).getLong(KEY_LAST_OK_TS, 0L), System.currentTimeMillis()
+            )
+        ) return
         if (!inFlight.compareAndSet(false, true)) return
         Thread {
             try {
@@ -294,6 +300,10 @@ object DiagUploader {
                         is Outcome.Ok -> {
                             ok = true
                             clearPending(app)
+                            prefs(app).edit()
+                                .putLong(KEY_LAST_OK_TS, System.currentTimeMillis())
+                                .apply()
+                            if (outcome.code.isNotEmpty()) saveLastCode(app, outcome.code)
                             DiagLog.log("[upload] 待传日志补传成功（${body.size / 1024}KB，第 ${attempt + 1} 次）")
                         }
                         is Outcome.HttpError -> {

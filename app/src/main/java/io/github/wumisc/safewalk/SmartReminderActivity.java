@@ -376,6 +376,23 @@ public final class SmartReminderActivity extends Activity {
                 : "未授权：只靠测速判停，火车到站可能晚几分钟");
     }
 
+    private boolean hasLocationPermission() {
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED
+                || ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        // 打开页面时开关可能早已打开（或从后台返回）：旧实现只有手动拨开关
+        // 才调用 startAutoLocate，重进页面/切回来定位永远不恢复。
+        if (swAutoMode != null && swAutoMode.isChecked() && hasLocationPermission()) {
+            beginLocation();
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -571,6 +588,7 @@ public final class SmartReminderActivity extends Activity {
     /** 定位建议投票（主线程）：连续 VOTE_WINDOW 次同建议才真正切换 */
     private void applyLocationVote(String suggest) {
         if (isFinishing() || isDestroyed()) return;
+        if (swAutoMode == null || !swAutoMode.isChecked()) return;
         if (suggest == null) {
             // 拿不到地址或置信不足：维持现状，不打扰
             return;
@@ -645,6 +663,13 @@ public final class SmartReminderActivity extends Activity {
         } else {
             SafeWalkConfig.exportConfig(this);
         }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // 页面不可见就摘掉定位更新，避免退回桌面/锁屏后仍保持 30s 定位与反编码。
+        stopAutoLocate();
     }
 
     @Override

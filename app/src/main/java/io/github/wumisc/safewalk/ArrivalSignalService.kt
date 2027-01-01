@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
@@ -94,9 +95,34 @@ class ArrivalSignalService : NotificationListenerService() {
     private val labelCache = HashMap<String, Boolean>()
     private val assistantCache = HashMap<String, Boolean>()
 
+    /**
+     * 用户可能在通知使用权已连接期间来回切换「行程结束报平安」。
+     * 旧实现只在 onListenerConnected 调一次 startLocation：关掉后采样里 stopLocation，
+     * 再打开时服务不会重连，定位测速这条兜底就永久失效到下次重启/重连。
+     */
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == SafeWalkPrefKey.journeyEndReport) {
+            try {
+                if (isEnabled(this)) {
+                    DiagLog.log("[$TAG] 行程结束提醒已开启 → 尝试恢复定位测速")
+                    startLocation()
+                } else {
+                    DiagLog.log("[$TAG] 行程结束提醒已关闭 → 释放定位")
+                    stopLocation()
+                }
+            } catch (t: Throwable) {
+                DiagLog.log("[$TAG] 开关切换处理失败: ${t.javaClass.simpleName}")
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         DiagLog.init(applicationContext)
+        try {
+            prefs(this).registerOnSharedPreferenceChangeListener(prefsListener)
+        } catch (_: Throwable) {
+        }
     }
 
     override fun onListenerConnected() {
@@ -110,6 +136,10 @@ class ArrivalSignalService : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        try {
+            prefs(this).unregisterOnSharedPreferenceChangeListener(prefsListener)
+        } catch (_: Throwable) {
+        }
         stopLocation()
         super.onDestroy()
     }

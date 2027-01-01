@@ -33,6 +33,10 @@ class AedGuideActivity : Activity() {
     private var target: AedPoi? = null
     private var myLat = 0.0
     private var myLng = 0.0
+    /** 未完成的一次性定位请求：页面销毁/新请求覆盖时用它摘掉 LocationManager 回调 */
+    private var pendingFixListener: LocationListener? = null
+    private var pendingFixManager: LocationManager? = null
+    private var pendingFixTimeout: Runnable? = null
 
     companion object {
         /** 无定位且无用户预设坐标时的兜底：按常住地址（北京）估算，页面明示 */
@@ -134,20 +138,29 @@ class AedGuideActivity : Activity() {
         }
     }
 
+    private fun cancelPendingFix() {
+        pendingFixTimeout?.let { handler.removeCallbacks(it) }
+        pendingFixTimeout = null
+        pendingFixListener?.let { l ->
+            try { pendingFixManager?.removeUpdates(l) } catch (_: Throwable) {}
+        }
+        pendingFixListener = null
+        pendingFixManager = null
+    }
+
     private fun requestSingleFix() {
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
             PackageManager.PERMISSION_GRANTED
         ) return
-        var listener: LocationListener? = null
+        cancelPendingFix()
         try {
             val lm = getSystemService(LOCATION_SERVICE) as LocationManager
-            listener = object : LocationListener {
+            val listener = object : LocationListener {
                 override fun onLocationChanged(l: Location) {
+                    cancelPendingFix()
                     myLat = l.latitude
                     myLng = l.longitude
                     render()
-                    handler.removeCallbacksAndMessages(null)
-                    try { lm.removeUpdates(this) } catch (_: Throwable) {}
                 }
 
                 @Deprecated("Deprecated in Java")
@@ -157,12 +170,14 @@ class AedGuideActivity : Activity() {
             }
             val provider = if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER))
                 LocationManager.GPS_PROVIDER else LocationManager.NETWORK_PROVIDER
+            pendingFixListener = listener
+            pendingFixManager = lm
             lm.requestSingleUpdate(provider, listener, Looper.getMainLooper())
-            handler.postDelayed({
-                try { lm.removeUpdates(listener) } catch (_: Throwable) {}
-            }, SINGLE_FIX_TIMEOUT_MS)
+            val timeout = Runnable { cancelPendingFix() }
+            pendingFixTimeout = timeout
+            handler.postDelayed(timeout, SINGLE_FIX_TIMEOUT_MS)
         } catch (_: Throwable) {
-            if (listener != null) handler.removeCallbacksAndMessages(null)
+            cancelPendingFix()
         }
     }
 
@@ -221,6 +236,7 @@ class AedGuideActivity : Activity() {
     }
 
     override fun onDestroy() {
+        cancelPendingFix()
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }

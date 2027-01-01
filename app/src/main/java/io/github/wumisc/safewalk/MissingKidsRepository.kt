@@ -414,20 +414,26 @@ object MissingKidsRepository {
         return listIndices(now, anchor, kids.size, SHOW_COUNT).map { kids[it] }
     }
 
-    private fun httpGet(u: String): String? = try {
-        val c = URL(u).openConnection() as HttpURLConnection
-        c.connectTimeout = 6000
-        c.readTimeout = 6000
-        c.setRequestProperty("User-Agent", "SafeWalk/5.6")
-        if (c.responseCode == 200) {
-            c.inputStream.bufferedReader().use { it.readText() }
-        } else {
-            DiagLog.log("[kids] JSON HTTP ${c.responseCode}: $u")
+    private fun httpGet(u: String): String? {
+        var c: HttpURLConnection? = null
+        return try {
+            val conn = URL(u).openConnection() as HttpURLConnection
+            c = conn
+            conn.connectTimeout = 6000
+            conn.readTimeout = 6000
+            conn.setRequestProperty("User-Agent", "SafeWalk/5.6")
+            if (conn.responseCode == 200) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else {
+                DiagLog.log("[kids] JSON HTTP ${conn.responseCode}: $u")
+                null
+            }
+        } catch (t: Throwable) {
+            DiagLog.log("[kids] JSON 下载异常: ${t.javaClass.simpleName} ${t.message}")
             null
+        } finally {
+            try { c?.disconnect() } catch (_: Throwable) {}
         }
-    } catch (t: Throwable) {
-        DiagLog.log("[kids] JSON 下载异常: ${t.javaClass.simpleName} ${t.message}")
-        null
     }
 
     /** 异步加载照片：磁盘缓存命中直接解码，否则下载后采样压缩成缩略图落盘。失败回调 null。 */
@@ -490,18 +496,24 @@ object MissingKidsRepository {
     }
 
     /** 一次 GET，成功返回字节；非 200 或异常返回 null（不抛、不阻塞别的逻辑） */
-    private fun downloadBytes(u: String): ByteArray? = try {
-        val c = URL(u).openConnection() as HttpURLConnection
-        c.connectTimeout = 6000
-        c.readTimeout = 8000
-        c.setRequestProperty("User-Agent", "SafeWalk/5.6")
-        if (c.responseCode == 200) c.inputStream.use { it.readBytes() } else {
-            DiagLog.log("[kids] 照片下载 HTTP ${c.responseCode}: $u")
+    private fun downloadBytes(u: String): ByteArray? {
+        var c: HttpURLConnection? = null
+        return try {
+            val conn = URL(u).openConnection() as HttpURLConnection
+            c = conn
+            conn.connectTimeout = 6000
+            conn.readTimeout = 8000
+            conn.setRequestProperty("User-Agent", "SafeWalk/5.6")
+            if (conn.responseCode == 200) conn.inputStream.use { it.readBytes() } else {
+                DiagLog.log("[kids] 照片下载 HTTP ${conn.responseCode}: $u")
+                null
+            }
+        } catch (t: Throwable) {
+            DiagLog.log("[kids] 照片下载异常: ${t.javaClass.simpleName} ${t.message}")
             null
+        } finally {
+            try { c?.disconnect() } catch (_: Throwable) {}
         }
-    } catch (t: Throwable) {
-        DiagLog.log("[kids] 照片下载异常: ${t.javaClass.simpleName} ${t.message}")
-        null
     }
 
     /** 原始图片地址 → 镜像地址（参数整体 URL 编码，地址里的 & 与中文都不会破坏查询串） */

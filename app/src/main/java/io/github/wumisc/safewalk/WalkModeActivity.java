@@ -819,6 +819,17 @@ public final class WalkModeActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        // 页面退后台就摘掉预览诊断广播，不能一直挂到 onDestroy：
+        // 用户切到别的应用时，接收器还持有 Activity 并保持 exported 注册。
+        if (previewStageReceiver != null) {
+            try { unregisterReceiver(previewStageReceiver); } catch (Throwable ignored) {}
+            previewStageReceiver = null;
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         if (previewStageReceiver != null) {
             try { unregisterReceiver(previewStageReceiver); } catch (Throwable ignored) {}
